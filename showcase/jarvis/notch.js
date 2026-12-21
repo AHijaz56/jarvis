@@ -188,6 +188,7 @@
 /* Each line is its own paragraph with its own direction (Arabic and Hebrew run right to left, in the Arabic font). */
 .nc-line:dir(rtl) { font-family: "Jarvis Arabic RTL", "Martian Mono", "Jarvis Arabic", ui-monospace, Menlo, monospace; }
 .nc-choices { display: flex; gap: 8px; margin-top: 12px; }
+.nc-choices[hidden] { display: none; }
 .nc-choices button { font: inherit; letter-spacing: inherit; border-radius: 999px; padding: 4px 14px; cursor: pointer;
   border: 1px solid rgba(120,255,226,.45); background: transparent; color: var(--ink); }
 .nc-choices button:first-child { background: var(--accent); border-color: var(--accent); color: #000; }
@@ -584,15 +585,20 @@
     else if (st.liq || goo.style.display === 'block') { st.liq = null; goo.style.display = 'none'; el.classList.remove('liquid'); }
     // The glows, one each end:
     // listening: both breathe with the mic; thinking: a slow light drifting from one end to the other;
-    // responding: both follow the voice, or flick softly with each word as text streams in; waiting for an OK: a slow
-    // calm pulse; at rest after the answer: low and still.
+    // responding: both follow the voice, or flick softly with each word as text streams in (with a quiet drift while a
+    // shown reply waits on the still-busy turn); waiting for an OK: a slow calm pulse; at rest after the answer: low and still.
     {
       const t = now / 1000, speak = R.voiceOut?.playing?.(), m = st.mode;
       let l, r;
       if (m === 'listen') { const v = 0.22 + st.mic * 0.78; l = v * (0.92 + 0.08 * Math.sin(t * 5)); r = v * (0.92 + 0.08 * Math.sin(t * 5 + 2)); }
       else if (speak) { const v = 0.25 + (R.voiceOut.level?.() ?? 0.4) * 0.75; l = r = v; }
       else if (m === 'think' || m === 'tool') { const p = 0.5 + 0.5 * Math.sin(t * 1.9); l = 0.3 + 0.6 * p; r = 0.3 + 0.6 * (1 - p); }
-      else if (m === 'reply') { const flick = Math.exp(-(now - (st.tokAt ?? 0)) / 220); l = r = 0.5 + 0.35 * flick; }
+      else if (m === 'reply') {
+        const flick = Math.exp(-(now - (st.tokAt ?? 0)) / 220);
+        if (flick > 0.02) l = r = 0.5 + 0.35 * flick;
+        else if (R.notch?._busy?.() && !reduced()) { const p = 0.5 + 0.5 * Math.sin(t * 1.9); l = 0.38 + 0.24 * p; r = 0.38 + 0.24 * (1 - p); }
+        else l = r = 0.5;
+      }
       else if (m === 'ask') { l = r = 0.5 + 0.18 * Math.sin(t * 2.2); }
       else if (m === 'error') { l = r = 0.55; }
       else { l = r = 0.45 + 0.04 * Math.sin(t * 1.1); }
@@ -806,13 +812,19 @@
     think(text) {
       if (closing() || st.lingerAt) fresh();
       st.lingerAt = 0;
-      if (st.mode !== 'tool' || text == null) setMode('think', 'Thinking');
+      if (!st.text && (st.mode !== 'tool' || text == null)) setMode('think', 'Thinking');
       show();
     },
     tool(words) { if (closing() || st.lingerAt) fresh(); st.lingerAt = 0; setMode('tool', words || 'Working'); show(); },
     text(chunk) {
       if (closing()) fresh();
       st.lingerAt = 0;
+      // A prompt is showing the question: words still arriving belong to the reply it is holding.
+      if (st.prompt) {
+        const s = String(chunk ?? '');
+        st.reply = (st.reply ?? '') + (st.reply ? s : s.replace(/^\s+/, ''));
+        return;
+      }
       if (!st.text) chunk = String(chunk).replace(/^\s+/, '');
       st.text += chunk; st.heard = ''; st.tokAt = performance.now();
       if (!st.folded && st.mode !== 'talk') setMode('reply', '');
@@ -862,9 +874,11 @@
         select: (i) => [...choicesEl.querySelectorAll('button')].forEach((b, j) => b.classList.toggle('sel', j === i)),
         close: () => {
           if (st.prompt !== me) return; // already answered, or the capsule went away
-          st.prompt = null; choicesEl.hidden = true;
+          st.prompt = null; choicesEl.hidden = true; choicesEl.textContent = '';
           st.text = st.reply ?? ''; st.reply = null; render();
-          if (R.notch._busy?.()) R.notch.think(); else if (!st.text) close(); else { setMode('done', ''); linger(); }
+          if (R.notch._busy?.()) { if (st.text) setMode('reply', ''); else R.notch.think(); }
+          else if (!st.text) close();
+          else { setMode('done', ''); linger(); }
         },
         set() {}, focus() {},
       };
