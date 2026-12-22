@@ -133,7 +133,7 @@
     alloc = true; view.style.visibility = ''; lastU = null;
   }
   const freeCanvas = () => { for (const c of [view, litC]) { c.width = c.height = 1; } alloc = false; view.style.visibility = 'hidden'; lastU = null; };
-  addEventListener('resize', () => { W = innerWidth; H = innerHeight; if (alloc) { allocate(); touch(); } });
+  addEventListener('resize', () => { W = innerWidth; H = innerHeight; reclampCards(); if (alloc) { allocate(); touch(); } });
 
   const marks = [];
   let raf = 0, until = 0, lastU = null;
@@ -347,6 +347,23 @@
   let upcoming = [];
   const markedNow = () => [...marks.filter((m) => m.alive && m.marked).map((m) => [m.marked[0] + m.dx, m.marked[1] + m.dy, m.marked[2], m.marked[3]]), ...upcoming];
   const scr = () => { const S = R.safe ?? {}; return [(S.left ?? 0) + 4, (S.top ?? 0) + 4, W - (S.right ?? 0) - 4, H - (S.bottom ?? 0) - 4]; };
+  // The padded card area inside scr(): a card's full transformed bounds (shadow included) stay within it.
+  const cardArea = () => { const S = scr(); return [S[0] + 16, S[1] + 12, S[2] - 16, S[3] - 64]; };
+  const clampCard = (m) => {
+    const A = cardArea(), b = markBox(m);
+    if (b[0] < A[0]) m.dx += A[0] - b[0]; else if (b[0] + b[2] > A[2]) m.dx -= b[0] + b[2] - A[2];
+    if (b[1] < A[1]) m.dy += A[1] - b[1]; else if (b[1] + b[3] > A[3]) m.dy -= b[1] + b[3] - A[3];
+  };
+  const reclampCards = () => {
+    let moved = false;
+    for (const m of marks) if (m.alive && m.card) { const x = m.dx, y = m.dy; clampCard(m); if (m.dx !== x || m.dy !== y) moved = true; }
+    if (moved) touch(0.2);
+  };
+  // R.safe is updated by the host and the notch reserve; re-clamp cards whenever its edges change.
+  if (R.safe) for (const k of ['top', 'right', 'bottom', 'left']) {
+    let v = R.safe[k] ?? 0;
+    Object.defineProperty(R.safe, k, { configurable: true, enumerable: true, get: () => v, set: (x) => { v = x; reclampCards(); } });
+  }
   // Pen lines (arrows, underlines, rings) already on screen, as their points: a name keeps off the line itself.
   const inkNow = () => marks.filter((m) => m.alive && m.pts && m.p > 0).map((m) => ({ pts: m.pts, dx: m.dx, dy: m.dy }));
   const crossesInk = (r, ink) => ink.some((q) => q.pts.some(([px, py], i) => {
@@ -576,7 +593,7 @@
   function place(w, h, part, strict = false) {
     // Game mode (sidebar.js): cards stack in the panel at the screen's right edge, below Jarvis.
     const side = R.sidebar?.on ? R.sidebar : null;
-    const S = scr(), top = S[1] + (side ? side.top : 12), bot = S[3] - 64; // room for the caption
+    const S = scr(), A = cardArea(), top = side ? S[1] + side.top : A[1], bot = A[3]; // room for the caption
     // Cards keep a small gap from each other (their boxes already include the shadow), marks a bigger one. A card
     // that's fading out is no longer in the way.
     const panel = R.panel?.rect, up = marks.filter((m) => m.alive && m.card && !m.leaving);
@@ -584,13 +601,13 @@
     const roomL = !!winRect && winRect[0] - S[0] >= w + 28, roomR = !!winRect && S[2] - (winRect[0] + winRect[2]) >= w + 28;
     // A window that fills the screen leaves no room beside it: then cards go over it like on an empty screen.
     const overWin = !winRect || (!roomL && !roomR);
-    const fits = (x) => x >= S[0] + 8 && x + w <= S[2] - 8 && (overWin || x >= winRect[0] + winRect[2] || x + w <= winRect[0]);
+    const fits = (x) => x >= A[0] && x + w <= A[2] && (overWin || x >= winRect[0] + winRect[2] || x + w <= winRect[0]);
     const xs = [];
     if (side) { const x = S[2] - Math.max(w, side.width - 32) / 2 - w / 2 - 16; for (let y = top; y + h <= bot; y += 12) { const r = [x, y, w, h]; if (!taken.some((q) => overlap(r, q) > 0)) return r; } if (!strict) return [x, top, w, h]; }
     if (roomL || overWin) xs.push(S[0] + 16);
     for (const b of up.map(markBox).sort((a, q) => a[0] - q[0])) { const x = b[0] + b[2] + 8; if (fits(x)) xs.push(x); }
     if (roomR) xs.push(winRect[0] + winRect[2] + 20);
-    xs.push(S[0] + 16, S[2] - w - 16);
+    for (const x of [S[0] + 16, S[2] - w - 16]) if (fits(x)) xs.push(x);
     for (const x of xs) for (let y = top; y + h <= bot; y += 12) { const r = [x, y, w, h]; if (!taken.some((q) => overlap(r, q) > 0)) return r; }
     // Too tall to fit between the top and the caption: the first column where it covers nothing else, from the top.
     for (const x of xs) { const r = [x, top, w, h]; if (!taken.some((q) => overlap(r, q) > 0)) return r; }
@@ -689,13 +706,15 @@
         return [...more, ...out, { rect: [x, y, w, h], kind: 'card', part: m.part }];
       },
     });
+    clampCard(c);
     // Taller insides (a list that got an item): the card grows, up to the screen's height and then it scrolls, and moves
     // up if it would run off the bottom.
     c.grow = (nh) => {
       full = nh; h = Math.min(nh, maxCardH()); c.h = h; c.scrollMax = Math.max(0, full - h); c.sy = Math.min(c.sy, c.scrollMax);
       if (c.p >= 1) c.ch = h;
-      const S = scr(), kk = c.k ?? 1, over = y + c.dy + h * kk + 64 - S[3];
-      if (over > 0 && !c.full) c.dy -= Math.min(over, Math.max(0, y + c.dy - S[1] - 4));
+      const A = cardArea(), fitK = (A[3] - A[1]) / (h + 14);
+      if ((c.k ?? 1) > fitK) c.k = fitK;
+      clampCard(c);
       touch(1.2);
     };
     await fly(x, y); sfx('expand');
@@ -709,7 +728,7 @@
   // Drawn checklists that are up, by part: each takes its new items (listItems).
   const lists = new Map();
   // The tallest a card may be: the screen less its margins and the caption.
-  const maxCardH = () => Math.max(160, scr()[3] - scr()[1] - 100);
+  const maxCardH = () => { const A = cardArea(); return Math.max(160, A[3] - A[1] - 14); };
   // A row of sources: favicon (or a dot) and name, each opening its link.
   function sourcesRow(c, list, x, y, w, t) {
     let cx = x; const hits = [];
@@ -1899,7 +1918,7 @@
       const dx = e.dx ?? 0, dy = e.dy ?? 0, start = ms.map((m) => [m.dx, m.dy]);
       if (box) await fly(box[0] + box[2] / 2, box[1] + box[3] / 2);
       sfx('whoosh');
-      await tween(0.6, (u) => { const k = ease(u); ms.forEach((m, i) => { m.dx = start[i][0] + dx * k; m.dy = start[i][1] + dy * k; }); if (box) penApi()?.set?.(box[0] + box[2] / 2 + dx * k, box[1] + box[3] / 2 + dy * k); });
+      await tween(0.6, (u) => { const k = ease(u); ms.forEach((m, i) => { m.dx = start[i][0] + dx * k; m.dy = start[i][1] + dy * k; if (m.card) clampCard(m); }); if (box) penApi()?.set?.(box[0] + box[2] / 2 + dx * k, box[1] + box[3] / 2 + dy * k); });
     } else if (e.do === 'erase') {
       sfx('dematerialize');
       // Strokes are taken back the way they were drawn (backwards); everything else fades.
@@ -2040,7 +2059,7 @@
     R.ink.send?.({ type: 'draw_started', id: e.id, seg: e.seg });
     if (e.fade) for (const b of e.beats ?? []) for (const m of b.marks) if (m.part) drawnBy.set(m.part, e.id);
     if (e.deep) for (const b of e.beats ?? []) for (const m of b.marks) if (m.part) deepParts.add(m.part);
-    if (e.win) winRect = locRect(e.win);
+    winRect = e.win ? locRect(e.win) : null;
     if (e.busy?.length) busyRects = e.busy.map(locRect);
     for (const ed of e.edits ?? []) { if (gen !== G.gen) return; if (ed.do !== 'clear') { await take(); G.held = true; } await edit(ed); }
     const needsPen = (e.beats ?? []).some((b) => b.marks.some((m) => !PEN_FREE.has(m.kind)));
@@ -2238,7 +2257,7 @@
   // ---------------------------------------------------------------- hit areas: buttons, card close, card drag, links
   let drag = null, hovered = null, sizing = null;
   // Zoom limits for a card: never smaller than 60 %, never bigger than the screen.
-  const maxK = (m) => { const S = scr(); return Math.max(1, Math.min((S[2] - S[0] - 16) / (m.w + 8), (S[3] - S[1] - 16) / (m.h + 14))); };
+  const maxK = (m) => { const A = cardArea(); return Math.max(1, Math.min((A[2] - A[0]) / (m.w + 8), (A[3] - A[1]) / (m.h + 14))); };
   // Save as image: the card drawn again on its own, at twice the size, glow and all, as a PNG. It's copied to the
   // clipboard where the webview allows it, and always sent to the sidecar, which saves it to Downloads.
   function cardImage(m, scale = 2) {
@@ -2278,6 +2297,7 @@
     m.z = m.full ? 4 : 2; // full: above the other cards
     sfx(m.full ? 'expand' : 'tick');
     await tween(0.3, (u) => { const e = ease(u); m.k = from.k + (to.k - from.k) * e; m.dx = from.dx + (to.dx - from.dx) * e; m.dy = from.dy + (to.dy - from.dy) * e; });
+    clampCard(m); touch(0.2);
   }
   const hitAt = (x, y) => {
     for (const m of [...marks].sort((a, b) => b.z - a.z)) {
@@ -2319,11 +2339,12 @@
     else if (h.kind === 'drag' || h.kind === 'card') { drag = { part: h.part, x: e.clientX, y: e.clientY, ms: partMarks(h.part), start: partMarks(h.part).map((m) => [m.dx, m.dy]) }; sfx('grab'); touch(); }
   }, true);
   addEventListener('pointermove', (e) => {
-    if (drag) { const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.ms.forEach((m, i) => { m.dx = drag.start[i][0] + dx; m.dy = drag.start[i][1] + dy; }); touch(0.2); return; }
+    if (drag) { const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.ms.forEach((m, i) => { m.dx = drag.start[i][0] + dx; m.dy = drag.start[i][1] + dy; if (m.card) clampCard(m); }); touch(0.2); return; }
     // Resizing: the corner follows the pointer, keeping the card's shape (it zooms from its top left).
     if (sizing) {
       const m = sizing.m, left = m.ox + m.dx, top = m.oy + m.dy;
       m.k = clamp(Math.max((e.clientX - left) / m.w, (e.clientY - top) / m.h), 0.6, maxK(m));
+      clampCard(m);
       touch(0.2); return;
     }
     setHover(hitAt(e.clientX, e.clientY));
