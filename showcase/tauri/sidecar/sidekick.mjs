@@ -202,6 +202,7 @@ const MODEL_DIR = modelDir();
 const voiceModel = { status: !NEEDS_MODEL || isReady(MODEL_DIR) ? 'ready' : 'missing', done: 0, total: totalBytes(), error: null };
 const voiceReady = () => voiceModel.status === 'ready';
 let config = { ...DEFAULTS };
+const savedVoice = {}; // raw on-disk replies/tts/studioSpeak (only keys the file had), so this test build never overwrites them
 let brainMigrated = false; // the old second brain setting was changed to today's shape (saved once saveConfig is there)
 let diagnosing = false; // a diagnostics file is being made (diagnostics.mjs)
 let shellInfo = null; // resolves the shell's reply to it: screens, tray, panel, helpers, permissions, microphones
@@ -218,7 +219,13 @@ let shellInfo = null; // resolves the shell's reply to it: screens, tray, panel,
   }
   // Before the Second brain page: the setting was the root folder alone. Its locations are found in it, once.
   if (typeof config.secondBrain === 'string') { config.secondBrain = migrateBrain(config.secondBrain); brainMigrated = true; }
+  if (saved && typeof saved === 'object' && !Array.isArray(saved))
+    for (const k of ['replies', 'tts', 'studioSpeak']) if (Object.hasOwn(saved, k)) savedVoice[k] = saved[k];
 }
+// Testing build: Classic replies are text only in memory; saveConfig writes the original values on disk back out.
+config.replies = 'text';
+config.tts = 'fish';
+config.studioSpeak = 'short';
 // The second brain's locations in use (null when off or its root is gone): the saved ones, and each one left unset
 // found in root again (each new chat looks again; a saved one is never replaced). File tools, prompt and skills follow it.
 const brain = () => resolveBrain(config.secondBrain, HOME);
@@ -231,7 +238,11 @@ brainSkills();
 // and `defaultPick` holds the user's default. Only the default is ever saved.
 let routed = null, defaultPick = null;
 let turnWords = ''; // what they said this turn, verbatim: attached to every handoff (route, agents)
-const saveConfig = () => writeJson(CONFIG_PATH, routed && defaultPick ? { ...config, provider: defaultPick.provider, model: defaultPick.model } : config, { backup: true });
+const saveConfig = () => {
+  config.replies = 'text'; config.tts = 'fish'; config.studioSpeak = 'short';
+  const out = { ...(routed && defaultPick ? { ...config, provider: defaultPick.provider, model: defaultPick.model } : config), ...savedVoice };
+  return writeJson(CONFIG_PATH, out, { backup: true });
+};
 if (brainMigrated) saveConfig();
 
 // ---------- spoken replies (Fish Audio, Gemini or VoiceStudio) ----------
@@ -1831,6 +1842,7 @@ function setLook(l) {
 }
 
 async function setReplies(mode) {
+  if (mode !== 'text') return; // testing build: Classic spoken replies are always text only
   await voiceKeysLoaded;
   if (mode === 'voice' && !speech.on) return voiceKeyLogin({ thenVoice: true });
   if (mode === 'voice' && tts().local && !(await studioReady())) return;
@@ -1853,6 +1865,7 @@ function speakLine(text, mood = 'happy') {
 
 // Fish Audio or Gemini. One without a key yet speaks once it has one (the panel and the guide ask for it).
 async function setTts(id) {
+  if (id !== 'fish') return; // testing build: no voice provider switching
   if (!TTS[id] || id === tts().id) return;
   await voiceKeysLoaded;
   config.tts = id; saveConfig();
@@ -2975,7 +2988,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   let m;
   try { m = JSON.parse(line); } catch { return; }
   if (m.type === 'menu') onMenu(m.id, m.via).catch((e) => console.error('menu', e));
-  else if (m.type === 'panel_open') { panelOpen = true; panelAt = Date.now(); logLine('panel_open', {}); if (VOICE_OK) send({ type: 'voice_mics' }); Promise.all([refreshAuth(), signedIn.get('local') && syncLocal(), tts().local && speech.checkLocal()]).catch(() => {}).finally(() => { panel(); refreshCatalogs(); }); refreshCodex(); }
+  else if (m.type === 'panel_open') { panelOpen = true; panelAt = Date.now(); logLine('panel_open', {}); if (VOICE_OK) send({ type: 'voice_mics' }); Promise.all([refreshAuth(), signedIn.get('local') && syncLocal()]).catch(() => {}).finally(() => { panel(); refreshCatalogs(); }); refreshCodex(); }
   else if (m.type === 'diagnostics') { shellInfo?.(m); shellInfo = null; }
   else if (m.type === 'panel_closed') { panelOpen = false; logLine('panel_closed', { why: String(m.why ?? ''), ms: Date.now() - panelAt }); }
   else if (m.type === 'panel_key' && typeof m.provider === 'string' && typeof m.key === 'string') {
