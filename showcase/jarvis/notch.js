@@ -275,10 +275,20 @@
   const drop = () => el.classList.contains('drop');
   // While it's open, the top of the screen down to its bottom edge (card included) is the capsule's: R.safe.top is
   // raised so drawings, cards and the sidekick are placed below it. Put back when it closes.
+  let notchEnabled = false;
+  const barH = () => {
+    const n = notch();
+    return Math.round(drop() ? n.h + GAP + DROP_ROW + 12 : Math.max(n.h, 34) + 12);
+  };
   const reserve = (px) => {
     R.notchReserve = px;
     if (R.safeTop0 == null) R.safeTop0 = R.safe?.top ?? 0;
     if (R.safe) R.safe.top = Math.max(R.safeTop0, px);
+  };
+  const syncReserve = () => {
+    const bar = barH();
+    R.notchBarH = bar;
+    reserve(notchEnabled ? bar : 0);
   };
   // The shape it should have now: open for a prompt or a reply (unless folded), else the slim one.
   // The card waits for the pill to split off the notch, and goes back in before the pill does.
@@ -311,7 +321,9 @@
     el.classList.toggle('compact', s === 'compact');
     el.classList.toggle('full', s === 'full');
     shape = s;
-    R.notchBarH = Math.round(row + 12); reserve(s === 'rest' ? 0 : Math.round(row + 10));
+    const bar = Math.round(row + 12);
+    R.notchBarH = bar;
+    reserve(notchEnabled ? bar : (s === 'rest' ? 0 : Math.round(row + 10)));
   };
   // Drop: at rest a pill hidden inside the notch (or above the top edge); out, a pill floating GAP below it.
   const applyDrop = (s) => {
@@ -341,7 +353,7 @@
     shape = s;
     const bar = Math.round(n.h + GAP + DROP_ROW + 12);
     R.notchBarH = bar;
-    reserve(s === 'rest' ? 0 : bar);
+    reserve(notchEnabled ? bar : (s === 'rest' ? 0 : bar));
   };
 
   // ---------- state ----------
@@ -778,9 +790,10 @@
     st.linger = clamp(words * 320, 3000, 14000);
     st.lingerAt = performance.now();
   };
-  R.notchBarH = drop() ? Math.round(notch().h + GAP + DROP_ROW + 12) : Math.round(Math.max(notch().h, 34) + 12);
+  R.notchBarH = barH();
   R.notch = {
-    enabled: false,
+    get enabled() { return notchEnabled; },
+    set enabled(v) { notchEnabled = !!v; syncReserve(); },
     get style() { return drop() ? 'drop' : 'spread'; },
     // The name on the capsule: the look's own (JARVIS, Sarah, …).
     set name(v) { $('.nc-mark').textContent = String(v || 'JARVIS'); if (st.open) apply(shape); },
@@ -793,8 +806,8 @@
       if (st.open) {
         const keep = { mode: st.mode, words: label.textContent };
         close();
-        setTimeout(() => { el.classList.toggle('drop', d); if (!st.open && keep.mode) { setMode(keep.mode, keep.words); show(); } }, 800);
-      } else el.classList.toggle('drop', d);
+        setTimeout(() => { el.classList.toggle('drop', d); syncReserve(); if (!st.open && keep.mode) { setMode(keep.mode, keep.words); show(); } }, 800);
+      } else { el.classList.toggle('drop', d); syncReserve(); }
     },
     get active() { return st.open; },
     listen() {
