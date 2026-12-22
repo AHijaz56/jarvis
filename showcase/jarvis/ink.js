@@ -348,7 +348,7 @@
   const markedNow = () => [...marks.filter((m) => m.alive && m.marked).map((m) => [m.marked[0] + m.dx, m.marked[1] + m.dy, m.marked[2], m.marked[3]]), ...upcoming];
   const scr = () => { const S = R.safe ?? {}; return [(S.left ?? 0) + 4, (S.top ?? 0) + 4, W - (S.right ?? 0) - 4, H - (S.bottom ?? 0) - 4]; };
   // The padded card area inside scr(): a card's full transformed bounds (shadow included) stay within it.
-  const cardArea = () => { const S = scr(); return [S[0] + 16, S[1] + 12, S[2] - 16, S[3] - 64]; };
+  const cardArea = () => { const S = scr(); const baseTop = (R.safeTop0 ?? R.safe?.top ?? 0) + 16; const barPad = R.notch?.enabled ? (R.notchBarH ?? 97) : 0; return [S[0] + 16, Math.max(baseTop, barPad), S[2] - 16, S[3] - 64]; };
   const clampCard = (m) => {
     const A = cardArea(), b = markBox(m);
     if (b[0] < A[0]) m.dx += A[0] - b[0]; else if (b[0] + b[2] > A[2]) m.dx -= b[0] + b[2] - A[2];

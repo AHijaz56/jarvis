@@ -37,21 +37,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-latest
-            target: aarch64-apple-darwin
-            bundles: app,dmg
-          - os: macos-latest
-            target: x86_64-apple-darwin
-            bundles: app,dmg
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             bundles: nsis
           # Ubuntu 24.04: ONNX Runtime's prebuilt library (the voice helper) needs glibc 2.38, so this is the oldest
           # base it links on, and the oldest distros it runs on (Ubuntu 24.04, Fedora 39, Debian 13).
-          - os: ubuntu-24.04
-            target: x86_64-unknown-linux-gnu
-            bundles: appimage,deb,rpm
-            beta: true
     runs-on: ${{ matrix.os }}
     continue-on-error: ${{ matrix.beta == true }}
     timeout-minutes: 60
@@ -356,8 +346,6 @@ jobs:
             const api = Object.fromEntries(JSON.parse(fs.readFileSync("assets.json", "utf8")).assets.map((a) => [a.name, a.apiUrl]));
             const link = (f) => { if (!api[f]) throw new Error(`${f} is not on the release`); return api[f]; };
             const platforms = {
-              "darwin-aarch64": "Jarvis-macos-arm64.app.tar.gz",
-              "darwin-x86_64": "Jarvis-macos-x64.app.tar.gz",
               "windows-x86_64": "Jarvis-windows-x64-setup.exe",
             };
             // The Linux beta leg may have failed: its AppImage is listed only when it and its signature are there.

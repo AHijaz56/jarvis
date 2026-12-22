@@ -267,7 +267,7 @@
     const n = R.safe?.notch;
     if (n && n.w > 0) return { x: n.x, w: n.w, h: n.h, real: true };
     // No notch: a capsule as tall as the menu bar (or a slim one), with nothing to hide in at rest.
-    const h = clamp(R.safe?.top || 30, 26, 40);
+    const h = clamp((R.safeTop0 ?? R.safe?.top) || 30, 26, 40);
     return { x: innerWidth / 2 - 90, w: 180, h, real: false };
   };
   const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -311,7 +311,7 @@
     el.classList.toggle('compact', s === 'compact');
     el.classList.toggle('full', s === 'full');
     shape = s;
-    reserve(s === 'rest' ? 0 : Math.round(h + 10));
+    R.notchBarH = Math.round(row + 12); reserve(s === 'rest' ? 0 : Math.round(row + 10));
   };
   // Drop: at rest a pill hidden inside the notch (or above the top edge); out, a pill floating GAP below it.
   const applyDrop = (s) => {
@@ -339,8 +339,9 @@
     el.classList.toggle('compact', s === 'compact');
     el.classList.toggle('full', s === 'full');
     shape = s;
-    const card = s === 'full' ? 8 + (parseFloat(getComputedStyle($('.nc-body')).getPropertyValue('--bh')) || $('.nc-body').scrollHeight) : 0;
-    reserve(s === 'rest' ? 0 : Math.round(y + h + card + 12));
+    const bar = Math.round(n.h + GAP + DROP_ROW + 12);
+    R.notchBarH = bar;
+    reserve(s === 'rest' ? 0 : bar);
   };
 
   // ---------- state ----------
@@ -777,6 +778,7 @@
     st.linger = clamp(words * 320, 3000, 14000);
     st.lingerAt = performance.now();
   };
+  R.notchBarH = drop() ? Math.round(notch().h + GAP + DROP_ROW + 12) : Math.round(Math.max(notch().h, 34) + 12);
   R.notch = {
     enabled: false,
     get style() { return drop() ? 'drop' : 'spread'; },
