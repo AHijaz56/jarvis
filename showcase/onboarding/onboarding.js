@@ -367,8 +367,8 @@
     busy: null, loginId: null, status: '', timer: null, mode: 'signin', key: null, keyBusy: null,
     version: null, // 'classic' | 'live' once picked here; until then the saved voice mode
     ver: () => ai.version ?? (state?.voiceMode === 'live' ? 'live' : 'classic'),
-    // Live speaks with the Gemini key: its own voice key or the AI's Gemini key, either counts.
-    geminiOn: () => !!state?.geminiKey || !!(state?.apikey ?? []).find((p) => p.id === 'gemini')?.connected,
+    // Live speaks with the AI's Gemini key.
+    geminiOn: () => !!(state?.apikey ?? []).find((p) => p.id === 'gemini')?.connected,
     ready: () => (ai.ver() === 'live' ? ai.geminiOn() : !!state?.connected),
     render() {
       const live = ai.ver() === 'live';
@@ -535,20 +535,8 @@
     $('key-input').value = '';
   });
 
-  // ---------------------------------------------------------------- step 3: how replies come
-  // Text only, or Voice + text (spoken with Fish Audio, Gemini or VoiceStudio). Fish Audio and Gemini need the user's
-  // own key: picking one opens the field, and the key is checked before voice turns on. VoiceStudio runs on this
-  // computer and needs no key, only to be open: its status shows instead, with Check again. With Gemini and
-  // VoiceStudio there's also a voice to choose (Fish Audio's comes with the look).
-  // link: where a key comes from. Gemini's is Google AI Studio's key page.
-  // Ken's Fish Audio affiliate link (sign-up lands on their site; keys are under Developers). It's disclosed in
-  // the UI: the #fish-link button in index.html reads "Get a free key (affiliate link)".
-  const FISH_URL = 'https://fish.audio/?fpr=o3gtlu';
-  const TTS = {
-    fish: { name: 'Fish Audio', link: FISH_URL, get: 'Get a free key (affiliate link)', note: 'Spoken replies are billed to your own Fish Audio account.', send: 'ob_fishkey' },
-    gemini: { name: 'Gemini', link: 'https://aistudio.google.com/apikey', get: 'Get a free key', note: 'Spoken replies are billed to your own Google AI Studio account.', send: 'ob_geminikey' },
-    voicestudio: { name: 'VoiceStudio', local: true },
-  };
+  // ---------------------------------------------------------------- step 3: how I reply
+  // Classic replies are always text (voice input stays). Live talks back in a Gemini Live voice picked here.
   // A row on this step coming or going: grows into its room and fades in, or the reverse, rather than popping.
   function showRow(n, on) {
     const going = n.classList.contains('vanish');
@@ -566,142 +554,41 @@
     }, () => {});
   }
   const replies = {
-    pick: null, prov: null, saving: false, changing: false, // prov: the service picked here, before its key is saved // changing: replacing a key that's already saved
-    mode: () => replies.pick ?? (state?.replies === 'voice' ? 'voice' : 'text'),
-    tts: () => replies.prov ?? (TTS[state?.tts] ? state.tts : 'fish'),
-    // VoiceStudio has no key: it counts once it's picked and answering.
-    hasKey: (p = replies.tts()) => (TTS[p]?.local ? state?.tts === p && !!state?.studio?.ok : !!state?.[`${p}Key`]),
-    // Voice is on with the service shown here.
-    on: () => state?.replies === 'voice' && replies.hasKey() && (state?.tts ?? 'fish') === replies.tts(),
-    // Live (picked on the brain step) talks back itself in Gemini's voice: no Text or Voice pick, no service, no key
-    // (Live already has its Gemini key), just which voice. It's saved as the Live voice (ob_livevoice).
     live: () => state?.voiceMode === 'live',
-    ready: () => replies.live() || replies.mode() === 'text' || replies.on(),
+    ready: () => true,
     render() {
-      if (replies.live()) return replies.renderLive();
-      $('voice-lead').textContent = 'Text shows in my bubbles. Voice also says it out loud. Change it any time in the Jarvis panel.';
-      $('replies').hidden = false;
-      const mode = replies.mode(), on = replies.on(), t = TTS[replies.tts()];
-      const CARDS = [
-        ['text', 'Text only', 'Answers in my bubbles'],
-        ['voice', 'Voice + text', on ? 'Voice is on' : mode === 'voice' ? (t.local ? 'Needs VoiceStudio open' : `Needs a ${t.name} key`) : 'Said out loud too'],
-      ];
-      $('replies').replaceChildren(...CARDS.map(([id, name, sub]) => {
-        const checked = mode === id;
-        const b = el('button', { className: `px prov${id === 'voice' && on ? ' on' : ''}`, type: 'button', role: 'radio', tabIndex: checked ? 0 : -1 },
-          el('span', { textContent: name }), led(checked ? 'on' : ''), el('small', { textContent: sub }));
-        b.setAttribute('aria-checked', String(checked));
-        b.onclick = () => replies.choose(id);
-        return b;
-      }));
-      const saved = replies.hasKey();
-      if (!saved || mode !== 'voice') replies.changing = false;
-      showRow($('tts-row'), mode === 'voice');
-      look.radios('tts', Object.entries(TTS).map(([id, x]) => [id, x.name]), replies.tts(), replies.provider);
-      // VoiceStudio: ready (and its engine), or exactly why not.
-      const vs = t.local && state?.tts === replies.tts() ? state?.studio : null;
-      showRow($('studio-row'), mode === 'voice' && !!t.local);
-      $('studio-status').textContent = !vs || vs.checking ? 'Checking VoiceStudio…' : vs.ok ? `VoiceStudio is ready${vs.engine ? ` · ${vs.engine}` : ''}` : vs.message || "VoiceStudio isn't available.";
-      $('studio-status').className = vs && !vs.checking && !vs.ok ? 'bad' : '';
-      // The voices, once it can speak: Gemini's ("Kore · Firm"), or the ones saved in VoiceStudio.
-      showRow($('gvoice-row'), mode === 'voice' && t !== TTS.fish && saved);
-      const voices = t.local ? [{ id: 'default', label: 'Engine default' }, ...(vs?.voices ?? []).map((v) => ({ id: v.id, label: v.name }))]
-        : (state?.geminiVoices ?? []).map((v) => ({ id: v.id, label: `${v.id} · ${v.style}` }));
-      const list = JSON.stringify(voices);
-      if ($('gvoice').dataset.list !== list) { $('gvoice').dataset.list = list; $('gvoice').replaceChildren(...voices.map((v) => el('option', { value: v.id, textContent: v.label }))); }
-      const picked = t.local ? vs?.voice ?? 'default' : state?.geminiVoice;
-      if (picked) $('gvoice').value = picked;
-      $('fish-link').textContent = t.get ?? '';
-      $('fish-note').textContent = t.note ?? '';
-      showRow($('fish-form'), mode === 'voice' && !t.local && (!saved || replies.changing));
-      showRow($('fish-change'), saved && mode === 'voice' && !t.local);
-      // Gemini can already be speaking with the key added for the AI in the step before.
-      $('fish-change').textContent = replies.changing ? 'Keep my current key' : replies.tts() === 'gemini' && state?.geminiShared ? 'Using your Gemini AI key. Use a different one' : 'Change key';
-      $('fish-label').textContent = replies.changing ? `New ${t.name} API key` : `${t.name} API key`;
-      $('fish-change').setAttribute('aria-expanded', String(replies.changing));
-      $('fish-save').disabled = replies.saving;
-      $('fish-save').textContent = replies.saving ? 'Checking…' : 'Save';
+      const live = replies.live();
+      $('voice-lead').textContent = live
+        ? "In Live I talk back in real time with Gemini's voice. Pick the one you like."
+        : 'Replies show in text bubbles. Hold your talk keys to ask me out loud. Change how I talk any time in the Jarvis panel.';
+      if (live) {
+        const voices = state?.liveVoices ?? [];
+        const list = JSON.stringify(voices);
+        if ($('gvoice').dataset.list !== list) { $('gvoice').dataset.list = list; $('gvoice').replaceChildren(...voices.map((v) => el('option', { value: v.id, textContent: `${v.id} · ${v.style}` }))); }
+        if (state?.liveVoice) $('gvoice').value = state.liveVoice;
+      }
+      showRow($('gvoice-row'), live);
       // Talking hands-free (needs voice): open the mic for an answer, and wake on "Hey Jarvis" where there's a wake word.
-      $('talk-rows').hidden = !state?.voice;
-      $('wake-row').hidden = !(state?.wakeOk ?? isMac());
+      $('talk-rows').hidden = live || !state?.voice;
+      $('wake-row').hidden = live || !(state?.wakeOk ?? isMac());
       $('autolisten-switch').setAttribute('aria-checked', String(!!state?.autoListen));
       $('wake-switch').setAttribute('aria-checked', String(!!state?.wakeWord));
       nav();
     },
-    renderLive() {
-      $('voice-lead').textContent = "In Live I talk back in real time with Gemini's voice. Pick the one you like.";
-      $('replies').hidden = true;
-      for (const id of ['tts-row', 'studio-row', 'fish-form', 'fish-change']) showRow($(id), false);
-      $('fish-error').hidden = true;
-      showRow($('gvoice-row'), true);
-      const voices = (state?.geminiVoices ?? []).map((v) => ({ id: v.id, label: `${v.id} · ${v.style}` }));
-      const list = JSON.stringify(voices);
-      if ($('gvoice').dataset.list !== list) { $('gvoice').dataset.list = list; $('gvoice').replaceChildren(...voices.map((v) => el('option', { value: v.id, textContent: v.label }))); }
-      if (state?.liveVoice) $('gvoice').value = state.liveVoice;
-      $('talk-rows').hidden = true; // Classic's mic options: a Live call keeps the mic open itself
-      nav();
-    },
-    choose(id) {
-      if (replies.mode() === id && (id === 'text' || state?.replies === 'voice')) return;
-      replies.pick = id; $('fish-error').hidden = true;
-      if (id === 'text' || replies.hasKey() || TTS[replies.tts()].local) {
-        if (state?.replies === id) quip(id === 'text' ? 'Text it is!' : 'Voice it is!');
-        send({ type: 'ob_replies', mode: id });
-      }
-      replies.render();
-      if (id === 'voice' && !replies.hasKey() && !TTS[replies.tts()].local) { $('fish-input').focus(); quip(`Got a ${TTS[replies.tts()].name} key?`, 3); }
-    },
-    // One with a key saved (or VoiceStudio, which checks itself) speaks straight away; the others ask for a key first.
-    provider(p) {
-      replies.prov = p; replies.changing = false; $('fish-error').hidden = true; $('fish-input').value = '';
-      if (replies.hasKey(p) || TTS[p].local) send({ type: 'ob_tts', provider: p });
-      replies.render();
-      if (!replies.hasKey(p) && !TTS[p].local) { $('fish-input').focus(); quip(`Got a ${TTS[p].name} key?`, 3); }
-    },
-    onFish(msg) {
-      replies.saving = false;
-      if (msg.ok) { act('hype'); $('fish-error').hidden = true; replies.changing = false; replies.prov = null; }
-      else showError('fish-error', msg.error || "That key didn't work.", msg.copy);
-      replies.render();
-    },
     enter() {
       replies.render();
       poseFn = POSE.point(1.7, 0.05);
-      aim(replies.live() ? $('gvoice') : $('replies'));
-      setTimeout(() => at('voice') && quip(replies.live() ? 'Pick my voice!' : 'Should I talk out loud?', 3), 700);
+      aim(replies.live() ? $('gvoice') : $('voice-lead'));
+      setTimeout(() => at('voice') && quip(replies.live() ? 'Pick my voice!' : 'Hold your keys and talk to me!', 3), 700);
     },
     leave() { poseFn = null; },
   };
-  $('replies').addEventListener('keydown', (e) => {
-    if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
-    e.preventDefault();
-    const next = replies.mode() === 'text' ? 'voice' : 'text';
-    replies.choose(next);
-    requestAnimationFrame(() => $('replies').children[next === 'text' ? 0 : 1]?.focus());
-  });
-  $('fish-change').addEventListener('click', () => {
-    replies.changing = !replies.changing; $('fish-error').hidden = true; $('fish-input').value = '';
-    replies.render();
-    if (replies.changing) $('fish-input').focus();
-  });
-  $('fish-link').addEventListener('click', () => { send({ type: 'open_link', url: TTS[replies.tts()].link }); quip('Copy it, then paste here'); });
   $('gvoice').addEventListener('change', () => {
     const v = $('gvoice').value;
-    if (replies.live()) { state.liveVoice = v; send({ type: 'ob_livevoice', voice: v }); }
-    else if (TTS[replies.tts()].local) { if (state.studio) state.studio.voice = v === 'default' ? null : v; send({ type: 'ob_studiovoice', voice: v }); }
-    else { state.geminiVoice = v; send({ type: 'ob_geminivoice', voice: v }); }
+    if (!replies.live()) return;
+    state.liveVoice = v; send({ type: 'ob_livevoice', voice: v });
   });
   $('find-show').addEventListener('click', () => { invoke('open_settings', { pane: 'taskbar' }); quip('Switch me on under Other system tray icons', 4); });
-  $('studio-check').addEventListener('click', () => { if (state?.studio) state.studio = { checking: true, voice: state.studio.voice }; replies.render(); send({ type: 'ob_studiocheck' }); });
-  $('fish-form').addEventListener('submit', (e) => {
-    e.preventDefault();
-    const key = $('fish-input').value.trim();
-    if (!key || replies.saving) return $('fish-input').focus();
-    replies.saving = true; $('fish-error').hidden = true; replies.render();
-    poseFn = POSE.think();
-    send({ type: TTS[replies.tts()].send, key });
-    $('fish-input').value = '';
-  });
 
   // ---------------------------------------------------------------- step 4: shortcuts
   const MAC_CHORDS = [['control', 'option'], ['option', 'command'], ['control', 'command'], ['control', 'shift'], ['option', 'shift']];
@@ -1424,7 +1311,6 @@
       }
       case 'login': ai.onLogin(msg); break;
       case 'brain': brain.on(msg); break;
-      case 'fish': replies.onFish(msg); break;
       case 'ask':
         askId = msg.id;
         $('code-label').textContent = msg.prompt || 'Paste the code from your browser';
@@ -1470,15 +1356,13 @@
     // ?platform=linux&session=wayland previews a Wayland desktop (commands to bind instead of shortcuts).
     const sys = win ? { type: 'perms', mic: q.get('blocked') === '1' ? 'denied' : 'granted', input: true } : { type: 'perms', mic: pre, speech: old ? pre : 'granted', speechNeeded: old, screen: pre, accessibility: pre };
     const st = {
-      // &filesAsked=1: Allow was tapped for the folders in an earlier run. &replies=voice&fish=1: voice already on.
+      // &filesAsked=1: Allow was tapped for the folders in an earlier run.
       kind: 'state', platform: q.get('platform') || 'darwin', step: +(q.get('step') || 0), sound: true, look: q.get('look') || 'jarvis', size: q.get('size') || 'default', voice: true, actions: false, login: true, filesAsked: q.get('filesAsked') === '1',
-      // &tts=gemini&gemini=1: Gemini as the voice, its key saved.
-      replies: q.get('replies') === 'voice' ? 'voice' : 'text', fishKey: q.get('fish') === '1',
       bind: q.get('session') === 'wayland' ? Object.fromEntries(['summon', 'talk', 'ask', 'list', 'panel'].map((k) => [k, `'/home/sam/Apps/Jarvis 0.1.33.AppImage' --${k}`])) : null,
       // &voicemode=live: Live picked in an earlier run (the Gemini key field shows straight away).
       voiceMode: q.get('voicemode') === 'live' ? 'live' : 'classic',
-      tts: q.get('tts') === 'gemini' ? 'gemini' : 'fish', geminiKey: q.get('gemini') === '1', geminiVoice: 'Kore', liveVoice: 'Kore',
-      geminiVoices: [['Zephyr', 'Bright'], ['Puck', 'Upbeat'], ['Charon', 'Informative'], ['Kore', 'Firm']].map(([id, style]) => ({ id, style })),
+      liveVoice: 'Kore',
+      liveVoices: [['Zephyr', 'Bright'], ['Puck', 'Upbeat'], ['Charon', 'Informative'], ['Kore', 'Firm']].map(([id, style]) => ({ id, style })),
       keys: q.get('platform') === 'win32' ? { talk: ['control', 'option'], write: ['control', 'shift'], summon: 'Control+Shift+KeyS', snap: 'Control+Shift+KeyA' } : { talk: ['control', 'option'], write: win ? ['control', 'shift'] : ['option', 'command'], summon: 'Control+Alt+KeyS', snap: 'Control+Alt+KeyA' }, connected: null,
       voiceModel: win ? { status: q.get('model') || 'missing', done: q.get('model') === 'downloading' ? 281601575 : 0, total: 670479942, error: q.get('model') === 'error' ? 'Download failed. Check your internet.' : null, size: '670 MB' } : null,
       oauth: [['anthropic', 'Claude', 'Anthropic'], ['openai', 'ChatGPT', 'OpenAI']].map(([id, name, company]) => ({ id, name, company, connected: false })),
@@ -1524,30 +1408,11 @@
         setTimeout(() => {
           if (m.key === 'bad') return window.__onboard?.({ kind: 'login', provider: m.provider, phase: 'error', error: 'That key was refused.' });
           st.apikey.find((p) => p.id === m.provider).connected = true; st.connected = { provider: m.provider, model: 'A model' };
-          if (m.provider === 'gemini') st.geminiKey = true; // the Gemini voice and Live share the AI's Gemini key
           window.__onboard?.({ kind: 'login', provider: m.provider, phase: 'done' }); window.__onboard?.({ ...st });
         }, 900);
       } else if (m.type === 'ob_voicemode') { st.voiceMode = m.mode === 'live' ? 'live' : 'classic'; reply({ ...st }); }
-      else if (m.type === 'ob_replies') { st.replies = m.mode; reply({ ...st }); reply({ kind: 'say', text: m.mode === 'voice' ? 'Voice is on!' : 'Text only from now on.' }, 50); }
-      else if (m.type === 'ob_fishkey' || m.type === 'ob_geminikey') {
-        // A key of "bad" is refused, like a wrong one.
-        const p = m.type === 'ob_geminikey' ? 'gemini' : 'fish';
-        setTimeout(() => {
-          if (m.key === 'bad') return window.__onboard?.({ kind: 'fish', ok: false, error: `That key didn't work. Copy it again from ${p === 'gemini' ? 'aistudio.google.com' : 'fish.audio'} and retry.` });
-          Object.assign(st, { [`${p}Key`]: true, tts: p, replies: 'voice' }); window.__onboard?.({ kind: 'fish', ok: true }); window.__onboard?.({ ...st });
-        }, 900);
-      } else if (m.type === 'ob_tts') {
-        st.tts = m.provider;
-        // ?studio=off: VoiceStudio isn't running.
-        st.studio = m.provider === 'voicestudio' ? (q.get('studio') === 'off' ? { ok: false, reason: 'offline', message: 'Run VoiceStudio first.' } : { ok: true, engine: 'OmniVoice', voices: [{ id: 'a642d572', name: 'Ben' }], voice: null }) : null;
-        if (st[`${m.provider}Key`] || st.studio?.ok) st.replies = 'voice';
-        reply({ ...st });
-      }
-      else if (m.type === 'ob_studiocheck') reply({ ...st }, 600);
-      else if (m.type === 'ob_studiovoice') { st.studio.voice = m.voice === 'default' ? null : m.voice; reply({ ...st }); reply({ kind: 'say', text: 'This is my new voice.' }, 50); }
       else if (m.type === 'ob_livevoice') { st.liveVoice = m.voice; reply({ ...st }); }
-      else if (m.type === 'ob_geminivoice') { st.geminiVoice = m.voice; reply({ ...st }); reply({ kind: 'say', text: 'This is how I sound.' }, 50);
-      } else if (m.type === 'set_keys') {
+      else if (m.type === 'set_keys') {
         // As the sidecar does: talk and type never share a pair, so picking the other one's pair swaps them.
         const k = st.keys, both = (a, b) => a.every((x) => b.includes(x));
         if (m.talk) { if (both(m.talk, k.write)) k.write = k.talk; k.talk = m.talk; }

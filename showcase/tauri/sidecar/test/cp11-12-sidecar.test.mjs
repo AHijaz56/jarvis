@@ -148,25 +148,14 @@ try {
     for (const [where, text] of leaks) assert.ok(!text.includes(FAKE_KEY), `CP-12: no key in ${where}`);
   }
 
-  // CP-12 failure path: an empty key saves nothing, and a voice key that can't be one is refused before any
-  // check or save, with a fix-it message and nothing written to the key store or printed.
+  // CP-12 failure path: an empty key saves nothing.
   {
     const s = start();
     await hello(s);
     const before = fs.readFileSync(path.join(home, '.gg', 'auth.json'), 'utf8');
     s.send({ type: 'ob_apikey', provider: 'openai', key: '   ' }); await settle(500);
     assert.equal(fs.readFileSync(path.join(home, '.gg', 'auth.json'), 'utf8'), before, 'CP-12: a blank key saves nothing');
-    const BAD = 'bad key with spaces';
-    const from = s.out.length;
-    s.send({ type: 'ob_geminikey', key: BAD });
-    const said = await s.next((m) => m.type === 'onboard' && m.msg?.kind === 'fish' && m.msg.ok === false, 'CP-12: bad voice key refused', from);
-    assert.match(said.msg.error, /doesn't look like a Gemini key/, 'CP-12: a malformed key gets a fix-it message');
-    await settle();
-    const secretsFile = path.join(data, 'Jarvis', 'Data', 'test-secrets.json');
-    assert.ok(!fs.existsSync(secretsFile) || !fs.readFileSync(secretsFile, 'utf8').includes(BAD), 'CP-12: a refused key is not stored');
-    assert.ok(!(await hello(s)).geminiKey, 'CP-12: Gemini voice stays without a key');
     await s.stop();
-    assert.ok(!s.raw.includes(BAD) && !s.err.includes(BAD), 'CP-12: a refused key is not printed either');
   }
 } finally {
   fs.rmSync(home, { recursive: true, force: true });

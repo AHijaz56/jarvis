@@ -14,19 +14,16 @@ assert.match(side, /with draw/, 'the prompt says when to draw');
 const tools = readFileSync(fileURLToPath(new URL('../tools.mjs', import.meta.url)), 'utf8');
 assert.match(side, /remember_commitment[^\n]*shows their reminders list on screen by itself, so don't also draw a list or note/, 'the memory line says saved items show by themselves');
 assert.ok(!/already show on their reminders list by themselves/.test(tools), 'the draw tool does not say it again');
-// Regression: every web search opened the card, because web answers always came as points plus sources. A quick fact
-// is just said; the card is only for answers that break down into points.
-assert.match(side, /An answer from the web is said like any other: a quick fact[^\n]*no points and no sources\. Only when the answer is genuinely a list/, 'web answers are spoken unless they are a list');
+// Classic replies are text only now: the prompt keeps the bubble style and has no spoken-reply style or voice cues.
+assert.ok(!/VOICE_STYLE|VOICE_CUES|replyStyle|talk out loud: what you write is spoken/.test(side), 'no classic spoken-reply prompt');
+assert.ok(!/An answer from the web is said like any other/.test(side), 'no spoken web-answer instructions');
 // Regression: the bubble style still sent every web search or fetched page to the card with points and sources, so
 // the same quick fact was a bubble when spoken and a card when typed.
 const textStyle = side.slice(side.indexOf('const TEXT_STYLE = `'), side.indexOf('`;', side.indexOf('const TEXT_STYLE = `')));
 assert.ok(!/when you search the web or fetch a page/.test(textStyle), 'a web lookup alone does not make a card');
 assert.match(textStyle, /A quick fact from the web \(a score, a date, the weather, who someone is\) stays a short bubble, with no points and no sources\./, 'a quick web fact is a bubble');
-// Regression: "upset" was both a body tag and a voice mood; the reply filter takes [upset] as the body tag wherever it
-// is, so the voice never got it. The voice moods leave out the body tags, and the two are named apart.
-assert.match(side, /Moods: \$\{VOICE_CUES\.emotions\.filter\(\(e\) => !EMOTES\.includes\(e\)\)\.join\(', '\)\}/, 'no voice mood is a body tag');
+// "upset" is both a body tag and an emote; the body tags are still named for the face.
 assert.match(side, /start your reply with one body tag[^\n]*Most replies need no body tag\./, 'body tags are named as such');
-assert.match(side, /Most replies want a voice cue somewhere/, 'voice cues are named as such');
 // The app's manual is read on demand, not sent with every request.
 assert.match(side, /call about_jarvis and answer from what it says\. Don't invent features or settings it doesn't list\./, 'the prompt sends app questions to about_jarvis');
 assert.match(side, /name: 'about_jarvis',[^]*?execute: async \(\) => aboutJarvis\(/, 'about_jarvis is a tool');
@@ -49,12 +46,9 @@ for (const [ask, card] of [['How something works or happens', /a model with movi
 }
 assert.match(show, /draw it without being asked/, 'explaining draws by itself');
 assert.match(show, /Don't draw for a quick fact[^.]*, an opinion or advice, small talk, a yes or no, anything they asked for in one line or one sentence, or when they say not to: those are just said\./, 'what stays plain speech');
-// Regression: the voice style said explanations are "spoken, not put on screen", which argued against drawing them.
-assert.ok(!/an explanation, advice\) is spoken, not put on screen/.test(side), 'the voice style no longer keeps explanations off the screen');
-assert.match(side, /An explanation is spoken too, in a few sentences, with a drawing beside it when a picture carries it/, 'spoken replies explain out loud and draw');
-// Regression: "how tall are the five tallest mountains" came back as "- " points two runs in three, because the
-// reply style's list card won over the drawing. Both styles now send those answers to draw.
-assert.equal(side.split('Amounts, a comparison, a place, dates, a process and maths are drawn, not listed: for those use draw').length, 3, 'the bubble style and the voice style both hand lists that draw better to draw');
+assert.ok(!/an explanation, advice\) is spoken, not put on screen/.test(side), 'no classic spoken style keeps explanations off the screen');
+// Both the bubble and the old voice style used to send comparison/process answers to draw; text style still does.
+assert.equal(side.split('Amounts, a comparison, a place, dates, a process and maths are drawn, not listed: for those use draw').length, 2, 'the bubble style hands lists that draw better to draw');
 // Regression: counting out-of-stock items over three pages, the reply led with "4" and then named five, because the
 // number was written before anything was counted. Per-page counts as it goes keep the total right.
 assert.match(side, /A count or total gathered over several pages, files or results: note each one's count in a few words as you go[^\n]*check the total you lead with against the items you then name\./, 'totals are tallied before they are stated');
@@ -117,7 +111,7 @@ assert.match(side, /- Connections \(connection_tools shows a server's tools, use
 assert.match(side, /A skill is installed with install_skill, never add_connection\./, 'a skill is not a connection');
 assert.match(tools, /Given only a name \("the frontend-design skill"\), search the web for it/, 'install_skill says how to find one by name');
 // A how-to in an app on screen is drawn, never listed, in both reply styles (it used to be both "steps" and "drawn").
-assert.equal(side.split('so are the steps of a how-to in an app on their screen (a walkthrough)').length, 3, 'both styles');
+assert.equal(side.split('so are the steps of a how-to in an app on their screen (a walkthrough)').length, 2, 'the text style');
 // The body tags' moments are named once, not again under Personality.
 assert.ok(!/get playfully upset when they're procrastinating/.test(side), 'personality no longer repeats the body tags');
 console.log('prompt (install_skill) tests: passed');

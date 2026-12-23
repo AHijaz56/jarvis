@@ -1,4 +1,4 @@
-// Voice mode: how Jarvis talks. 'classic' is on-device speech-to-text, the text brain, then text-to-speech; 'live' is a
+// Voice mode: how Jarvis talks. 'classic' is on-device speech-to-text, the text brain, then text replies; 'live' is a
 // Gemini Live call (speech to speech). Stored in config as voiceMode; read at startup, flipped from Settings.
 export const VOICE_MODES = ['classic', 'live'];
 export const DEFAULT_VOICE_MODE = 'classic';

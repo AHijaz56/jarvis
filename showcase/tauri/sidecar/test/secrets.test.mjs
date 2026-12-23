@@ -16,19 +16,19 @@ import { createSecrets, retryLoad, runInput } from '../secrets.mjs';
   };
   const s = createSecrets({ platform: 'darwin', hands: '/x/jarvis-hands', exec });
   assert.equal(s.kind, 'keychain');
-  assert.equal(await s.get('fish-audio'), null);
-  await s.set('fish-audio', 'sk-fish-SECRET');
-  assert.equal(await s.get('fish-audio'), 'sk-fish-SECRET');
+  assert.equal(await s.get('test-secret'), null);
+  await s.set('test-secret', 'sk-test-SECRET');
+  assert.equal(await s.get('test-secret'), 'sk-test-SECRET');
   assert.ok(calls.every((c) => !c.args.join(' ').includes('SECRET')), 'never in argv');
-  assert.equal(calls.find((c) => c.args[0] === 'secret-set').input, 'sk-fish-SECRET');
-  await s.delete('fish-audio');
-  assert.equal(await s.get('fish-audio'), null);
+  assert.equal(calls.find((c) => c.args[0] === 'secret-set').input, 'sk-test-SECRET');
+  await s.delete('test-secret');
+  assert.equal(await s.get('test-secret'), null);
   await assert.rejects(s.get('../etc'), /bad secret name/);
   const broken = createSecrets({ platform: 'darwin', hands: '/x', exec: async () => ({ code: 1, stdout: '{"ok":false,"error":"keychain read failed (-25308)"}' }) });
-  await assert.rejects(broken.get('fish-audio'), /-25308/);
-  await assert.rejects(broken.set('fish-audio', 'k'), /keychain/);
+  await assert.rejects(broken.get('test-secret'), /-25308/);
+  await assert.rejects(broken.set('test-secret', 'k'), /keychain/);
   const garbage = createSecrets({ platform: 'darwin', hands: '/x', exec: async () => ({ code: -1, stdout: '' }) });
-  await assert.rejects(garbage.set('fish-audio', 'k'), /keychain unavailable/, 'a missing helper is a failure, not a silent save');
+  await assert.rejects(garbage.set('test-secret', 'k'), /keychain unavailable/, 'a missing helper is a failure, not a silent save');
 }
 
 // Windows: DPAPI through PowerShell, secret on stdin; only the sealed blob is written to disk.
@@ -43,16 +43,16 @@ import { createSecrets, retryLoad, runInput } from '../secrets.mjs';
   };
   const s = createSecrets({ platform: 'win32', dataDir: dir, exec });
   assert.equal(s.kind, 'dpapi');
-  await s.set('fish-audio', 'sk-fish-SECRET');
+  await s.set('test-secret', 'sk-test-SECRET');
   const disk = fs.readFileSync(path.join(dir, 'secrets.json'), 'utf8');
-  assert.ok(!disk.includes('sk-fish-SECRET') && disk.includes('SEALED:'), 'only the sealed blob on disk');
-  assert.equal(await s.get('fish-audio'), 'sk-fish-SECRET');
+  assert.ok(!disk.includes('sk-test-SECRET') && disk.includes('SEALED:'), 'only the sealed blob on disk');
+  assert.equal(await s.get('test-secret'), 'sk-test-SECRET');
   assert.ok(calls.every((c) => c.cmd === 'powershell.exe' && !c.args.join(' ').includes('SECRET')), 'never in argv');
   assert.ok(calls[0].args.at(-1).includes("'CurrentUser'"));
-  await s.delete('fish-audio');
-  assert.equal(await s.get('fish-audio'), null);
+  await s.delete('test-secret');
+  assert.equal(await s.get('test-secret'), null);
   const failing = createSecrets({ platform: 'win32', dataDir: dir, exec: async () => ({ code: 1, stdout: '' }) });
-  await assert.rejects(failing.set('fish-audio', 'k'), /could not protect/);
+  await assert.rejects(failing.set('test-secret', 'k'), /could not protect/);
   assert.ok(!fs.readFileSync(path.join(dir, 'secrets.json'), 'utf8').includes('"k"'), 'nothing saved in the clear when DPAPI fails');
   if (process.platform !== 'win32') assert.equal((fs.statSync(path.join(dir, 'secrets.json')).mode & 0o777), 0o600);
   fs.rmSync(dir, { recursive: true, force: true });
@@ -70,24 +70,24 @@ import { createSecrets, retryLoad, runInput } from '../secrets.mjs';
   };
   const s = createSecrets({ platform: 'linux', exec });
   assert.equal(s.kind, 'keyring');
-  assert.equal(await s.get('fish-audio'), null, 'nothing saved yet');
-  await s.set('fish-audio', 'sk-fish-SECRET');
-  assert.equal(await s.get('fish-audio'), 'sk-fish-SECRET');
+  assert.equal(await s.get('test-secret'), null, 'nothing saved yet');
+  await s.set('test-secret', 'sk-test-SECRET');
+  assert.equal(await s.get('test-secret'), 'sk-test-SECRET');
   assert.ok(calls.every((c) => c.cmd === 'secret-tool' && !c.args.join(' ').includes('SECRET')), 'never in argv');
   const store = calls.find((c) => c.args[0] === 'store');
-  assert.equal(store.input, 'sk-fish-SECRET', 'on stdin, with no newline added');
-  assert.deepEqual(store.args, ['store', '--label', 'Jarvis: fish-audio', 'service', 'com.erictech.jarvis', 'account', 'fish-audio']);
-  await s.delete('fish-audio');
-  assert.equal(await s.get('fish-audio'), null);
+  assert.equal(store.input, 'sk-test-SECRET', 'on stdin, with no newline added');
+  assert.deepEqual(store.args, ['store', '--label', 'Jarvis: test-secret', 'service', 'com.erictech.jarvis', 'account', 'test-secret']);
+  await s.delete('test-secret');
+  assert.equal(await s.get('test-secret'), null);
   await assert.rejects(s.get('../etc'), /bad secret name/);
   // No secret-tool: a clear message, and nothing saved anywhere else.
   const missing = createSecrets({ platform: 'linux', exec: async () => ({ code: -1, stdout: '', stderr: 'Error: spawn secret-tool ENOENT' }) });
-  await assert.rejects(missing.set('fish-audio', 'k'), /secret-tool isn't installed .*libsecret-tools/);
-  await assert.rejects(missing.get('fish-audio'), /secret-tool isn't installed/);
+  await assert.rejects(missing.set('test-secret', 'k'), /secret-tool isn't installed .*libsecret-tools/);
+  await assert.rejects(missing.get('test-secret'), /secret-tool isn't installed/);
   // No keyring running: not "no key", an error saying why.
   const locked = createSecrets({ platform: 'linux', exec: async () => ({ code: 1, stdout: '', stderr: 'secret-tool: The name org.freedesktop.secrets was not provided by any .service files\n' }) });
-  await assert.rejects(locked.get('fish-audio'), /keyring didn't answer \(secret-tool: The name org\.freedesktop\.secrets was not provided/);
-  await assert.rejects(locked.set('fish-audio', 'k'), /keyring app such as GNOME Keyring or KWallet/);
+  await assert.rejects(locked.get('test-secret'), /keyring didn't answer \(secret-tool: The name org\.freedesktop\.secrets was not provided/);
+  await assert.rejects(locked.set('test-secret', 'k'), /keyring app such as GNOME Keyring or KWallet/);
 }
 
 // Anywhere else (no safe store): refuses to save rather than writing plain text.
@@ -95,14 +95,14 @@ import { createSecrets, retryLoad, runInput } from '../secrets.mjs';
   const prev = process.env.JARVIS_DATA_DIR; delete process.env.JARVIS_DATA_DIR;
   const s = createSecrets({ platform: 'freebsd', dataDir: '/tmp' });
   assert.equal(s.kind, 'none');
-  await assert.rejects(s.set('fish-audio', 'k'), /no safe place/);
+  await assert.rejects(s.set('test-secret', 'k'), /no safe place/);
   if (prev) process.env.JARVIS_DATA_DIR = prev;
 }
 
 // runInput: stdin reaches the child; a missing command resolves with an error instead of throwing.
 assert.equal((await runInput(process.execPath, ['-e', 'process.stdin.pipe(process.stdout)'], 'hello')).stdout, 'hello');
 assert.equal((await runInput('/no/such/binary', [])).code, -1);
-// Regression: one failed keychain read at start (its prompt unanswered) left spoken replies off until a restart.
+// Regression: one failed keychain read at start (its prompt unanswered) left the key unread until a restart.
 {
   const waits = [], later = [];
   let tries = 0, got = null;

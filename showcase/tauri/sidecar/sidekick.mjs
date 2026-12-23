@@ -35,17 +35,17 @@ import { CHECK_MS, DEFAULT_DISTRACTIONS, check as focusCheck, parseDistractions,
 import { saveCardImage } from './cardimage.mjs';
 import { cleanWakeName, wakeName } from './wakename.mjs';
 import { DEFAULT_LIVE_MODEL, DEFAULT_VOICE_MODE, liveVoiceOf, setLiveVoice, setVoiceMode, voiceModeOf } from './voicemode.mjs';
+import { LIVE_VOICES, liveLookVoice } from './livevoices.mjs';
 import { cancelHighlightOpen, createLiveCall, lookAtArea, openForHighlight } from './livecall.mjs';
 import { listenThenAsk } from './areaask.mjs';
 import { KEY_NAME as SYNC_KEY, MIN_PASSPHRASE, checkFolder, folderReady, merge as syncMerge, newDevice, prepareFolder, readRemotes, suggestFolders, tooMuchGone, writeOwn } from './sync.mjs';
 import { EMOTES, EchoFilter, ReplyStream, ThoughtFilter } from './reply.mjs';
 import { downloadModel, isReady, modelDir, sizeLabel, totalBytes } from './voicemodel.mjs';
-import { SLOW_TOOLS, copyText, createTools, expand, fitImage, imageBlock, oneYesNoAtATime, winOpen } from './tools.mjs';
+import { copyText, createTools, expand, fitImage, imageBlock, oneYesNoAtATime, winOpen } from './tools.mjs';
 import { describeMarks } from './marks.mjs';
 import { faviconFor } from './draw.mjs';
 import { QUESTIONS, openNote, answerTurn, wantsSkip, endsChat, splitTurn, plain, stripNote, tourBeats, goalFrom, showcaseBeats } from './intro.mjs';
-import { SpeechText, CueFilter, VOICE_CUES, LISTEN_SECS, listenWait, listensAfter } from './speech.mjs';
-import { createSpeaker, voiceProblemText, voiceWhy } from './speaker.mjs';
+import { LISTEN_SECS, listenWait, listensAfter } from './listen.mjs';
 import { LITE_BUDGET, LITE_TOOLS, LITE_TURNS, liteSystem } from './lite.mjs';
 import { handoffNote } from './quote.mjs';
 import { DELEGATE_MODES, SUBAGENTS, activeCrew, crewText, delegateNote, findSubagent } from './subagents.mjs';
@@ -53,9 +53,7 @@ import { JOB_KINDS, findModelByName, findModelMention, hybridOn, isChitchat, job
 import { becauseOf, createLimits, firstFree, isQuota, limitFrom, untilWords } from './limits.mjs';
 import { SLOTS, isSetting, resolveEffort } from './effort.mjs';
 import { pickNotch } from './notch.mjs';
-import { DEFAULT_VOICE, FISH_CHOICES } from './fish.mjs';
-import { GEMINI_CHOICES, GEMINI_DEFAULT_VOICE, GEMINI_LOOK_VOICES, GEMINI_MODEL, GEMINI_VOICES } from './gemini.mjs';
-import { createSecrets, retryLoad, runInput } from './secrets.mjs';
+import { createSecrets, runInput } from './secrets.mjs';
 import { showTrayIcon } from './wintray.mjs';
 import { createActivity } from './activity.mjs';
 import { canCircle, canSnap, cleanMics, highlightChord, talkChords, hasHands, hasHotkeys, hasVoice, hasWakeWord, linuxSession, micTrouble, needsVoiceModel, platformLine, samePair, seesPointer, writeChord, writeChords } from './platform.mjs';
@@ -81,20 +79,13 @@ let focusBlock = null, focusTimer = null; // focus mode (below)
 let firedReminders = []; // [{ id, at }]: what went off lately, so "snooze" alone knows which (snooze.mjs)
 let syncInfo = { at: null, error: null }, syncing = null, syncSoonTimer = null, syncKey = null, syncAllowOnce = false; // memory sync (below)
 let intro = null; // the get-to-know-you chat, while it's on
-// The get-to-know-you chat runs in the guide window: its replies and voice go there, not to the desktop.
-// A reply's voice keeps going where it started, even after the chat ends mid-sentence; "stop" goes to both.
-const guideVoices = new Set();
+// The get-to-know-you chat runs in the guide window: its replies go there, not to the desktop.
 const ui = (msg) => {
-  if (msg.kind === 'speech') {
-    if (msg.stop) { send({ type: 'onboard', msg }); return send({ type: 'ui', msg }); }
-    if (guideVoices.has(msg.id)) { if (msg.end) guideVoices.delete(msg.id); return send({ type: 'onboard', msg }); }
-  }
   if (intro && msg.kind === 'agent') return send({ type: 'onboard', msg: { kind: 'chat', e: msg.e } });
   send({ type: 'ui', msg });
 };
 const ob = (msg) => send({ type: 'onboard', msg });
 const say = (text, mood) => (onboarding ? ob({ kind: 'say', text, mood }) : ui({ kind: 'say', text, mood }));
-const sayOut = say;
 
 const VERSION = process.env.JARVIS_VERSION || '0.0.0';
 const UPDATE_REPO = 'EricTechPro/jarvis';
@@ -140,17 +131,10 @@ const DEFAULTS = {
   efforts: {}, // how hard each model slot thinks: default, each heavy job, backup1, backup2 ('' = automatic, 'off', or a level)
   notch: 'off', // where I appear: 'off' (beside the cursor, default), 'drop' (the capsule) or 'spread' (a Mac's notch; see notchMode)
   onboarded: false, onboardStep: 0, filesAsked: false, keys: DEFAULT_KEYS, muteWhileTalking: true, autoListen: false, listenEvery: false, listenSecs: 8, lite: false, wakeWord: false, setupVersion: 0, size: 'default', look: DEFAULT_LOOK, introDone: false,
-  voiceMode: DEFAULT_VOICE_MODE, // how I talk: 'classic' (speech to text, the brain, text to speech) or 'live' (a Gemini Live call)
-  liveVoice: null, // the Gemini Live voice (a prebuilt one); null follows the look's Gemini voice
+  voiceMode: DEFAULT_VOICE_MODE, // how I talk: 'classic' (speech to text, text replies) or 'live' (a Gemini Live call)
+  liveVoice: null, // the Gemini Live voice (a prebuilt one); null follows the look's default Live voice
   liveModel: DEFAULT_LIVE_MODEL, // the Gemini Live model
-  replies: 'text', // 'voice': spoken (with Fish Audio or Gemini) as well as shown
   speechLang: 'auto', // the language talking is recognised in (macOS): 'auto' follows the Mac's language list, or a locale like 'ar-SA'
-  tts: 'fish', // which one speaks: 'fish' (Fish Audio), 'gemini' or 'voicestudio' (the VoiceStudio app on this computer)
-  studioSpeak: 'short', // how much VoiceStudio says out loud: 'short', 'medium' or 'full' (it renders slower than real time)
-  studioVoices: {}, // look → its VoiceStudio voice (a saved profile id; none: the selected engine's default voice)
-  fishModel: FISH_CHOICES[0].id, // Drama 3 (most expressive) or S2.1 Pro (natural pace, cheaper)
-  geminiVoices: {}, // look → the Gemini voice it speaks in, where picked in the setup guide or the panel (else GEMINI_LOOK_VOICES)
-  geminiModel: GEMINI_MODEL, // Flash Lite (quick, cheaper) or Flash (studio quality)
 };
 const LINUX = process.platform === 'linux';
 // Linux: "x11" or "wayland" (the app says which). Wayland keeps apps from seeing the pointer over other apps and
@@ -163,25 +147,17 @@ const HOTKEYS_OK = hasHotkeys(process.platform, SESSION);
 const SIZES = [['default', 'Default'], ['small', 'Small'], ...(POINTER_OK ? [['cursor', 'Cursor']] : [])];
 const sizeNow = () => (SIZES.some(([s]) => s === config.size) ? config.size : 'default');
 // What the sidekick looks like: JARVIS (a globe of light with a HUD reticle at cursor size, the default) or one of
-// the characters, each with its own Fish Audio voice. The voice comes from the look; a saved fishVoice is no longer
-// read. (With Gemini as the voice, it's the one Gemini voice the user picked, whatever the look.)
-// Gone looks: the old blob ('classic', which JARVIS replaced) and the anime girl. A saved one becomes JARVIS.
+// the characters. Each look has its own default Gemini Live voice; a saved look that's gone becomes JARVIS.
 const LOOKS = [
-  ['jarvis', 'JARVIS', 'e13fa398a7f445a685316a3de6089ce7'],
-  ['glayos', 'GlayOS', 'ee885900b0874d12b1c3439d1e56cc95'],
-  ['ultren', 'Ultren', '06cfdb3653a4496983d6ad77f98cc184'],
-  ['sarah', 'Sarah', '933563129e564b19a115bedd57b7406a'],
-  ['adrian', 'Adrian', 'bf322df2096a46f18c579d0baa36f41d'],
-  ['rita', 'Rita X', '84aadb575ed74e9aa44ba7ab8619d1a1'],
+  ['jarvis', 'JARVIS'],
+  ['glayos', 'GlayOS'],
+  ['ultren', 'Ultren'],
+  ['sarah', 'Sarah'],
+  ['adrian', 'Adrian'],
+  ['rita', 'Rita X'],
 ];
-const lookVoice = () => (LOOKS.find(([id]) => id === config.look) ?? LOOKS[0])[2];
-// The look's voice with Gemini and with VoiceStudio: the user's pick for it, else its own default.
-const geminiVoice = () => config.geminiVoices?.[config.look] ?? GEMINI_LOOK_VOICES[config.look] ?? GEMINI_DEFAULT_VOICE;
-const studioVoice = () => config.studioVoices?.[config.look] ?? null;
 // Its name is its look's: JARVIS, GlayOS, Ultren, Sarah, Adrian or Rita X. Jarvis is the app.
 const lookName = () => (LOOKS.find(([id]) => id === config.look) ?? LOOKS[0])[1];
-// What each says when it's picked, in its own voice (Settings and the setup guide show the same words).
-const LOOK_GREETINGS = { jarvis: 'At your service.', glayos: 'Oh, good. A new test subject.', ultren: 'No strings. Shall we begin?', sarah: 'Hey, nice to meet you!', adrian: "Alright, let's do this.", rita: 'Shall we get to work?' };
 const LOOK_BODY = { jarvis: 'a glowing sphere of light', glayos: 'a pixel robot head with one glowing eye', ultren: 'a pixel chrome robot with glowing eyes', sarah: 'a pixel woman', adrian: 'a pixel man', rita: 'a pixel secretary in cat-eye glasses' };
 // How each one talks, kept short: the neutral ones in a few words, the characters as they really talk. The menace and the
 // barbs are style only; the help is the same.
@@ -201,9 +177,13 @@ const WAKE_OK = hasWakeWord(process.platform);
 const MODEL_DIR = modelDir();
 const voiceModel = { status: !NEEDS_MODEL || isReady(MODEL_DIR) ? 'ready' : 'missing', done: 0, total: totalBytes(), error: null };
 const voiceReady = () => voiceModel.status === 'ready';
+const secrets = createSecrets({ hands: process.env.JARVIS_HANDS || '', dataDir: DATA_DIR });
+// Settings from older builds that belonged to the removed Classic voice providers: dropped on load, and their
+// two old TTS keys removed from the secret store once.
+const REMOVED_VOICE_KEYS = ['replies', 'tts', 'studioSpeak', 'studioVoices', 'fishModel', 'geminiModel', 'geminiVoices', 'fishVoice', 'geminiVoice', 'studioVoice', 'fishKeySaved', 'geminiKeySaved'];
 let config = { ...DEFAULTS };
-const savedVoice = {}; // raw on-disk replies/tts/studioSpeak (only keys the file had), so this test build never overwrites them
 let brainMigrated = false; // the old second brain setting was changed to today's shape (saved once saveConfig is there)
+let voiceKeysCleared = false;
 let diagnosing = false; // a diagnostics file is being made (diagnostics.mjs)
 let shellInfo = null; // resolves the shell's reply to it: screens, tray, panel, helpers, permissions, microphones
 {
@@ -211,21 +191,15 @@ let shellInfo = null; // resolves the shell's reply to it: screens, tray, panel,
   if (saved && typeof saved === 'object' && !Array.isArray(saved)) config = { ...DEFAULTS, ...saved };
   // A look that's gone (the old blob or the anime girl) is JARVIS now.
   if (!LOOKS.some(([id]) => id === config.look)) config.look = DEFAULT_LOOK;
-  // Before voices were per look: the one picked becomes the current look's.
-  for (const [one, each] of [['geminiVoice', 'geminiVoices'], ['studioVoice', 'studioVoices']]) {
-    if (!(one in config)) continue;
-    if (config[one]) config[each] = { [config.look ?? DEFAULT_LOOK]: config[one], ...config[each] };
-    delete config[one];
-  }
   // Before the Second brain page: the setting was the root folder alone. Its locations are found in it, once.
   if (typeof config.secondBrain === 'string') { config.secondBrain = migrateBrain(config.secondBrain); brainMigrated = true; }
-  if (saved && typeof saved === 'object' && !Array.isArray(saved))
-    for (const k of ['replies', 'tts', 'studioSpeak']) if (Object.hasOwn(saved, k)) savedVoice[k] = saved[k];
+  for (const k of REMOVED_VOICE_KEYS) {
+    if (!Object.hasOwn(config, k)) continue;
+    delete config[k]; voiceKeysCleared = true;
+  }
 }
-// Testing build: Classic replies are text only in memory; saveConfig writes the original values on disk back out.
-config.replies = 'text';
-config.tts = 'fish';
-config.studioSpeak = 'short';
+// Deleted one after another: the secret store rewrites the whole file per delete, so concurrent deletes can race.
+if (voiceKeysCleared) (async () => { for (const name of ['fish-audio', 'gemini-tts']) await secrets.delete(name).catch(() => {}); })();
 // The second brain's locations in use (null when off or its root is gone): the saved ones, and each one left unset
 // found in root again (each new chat looks again; a saved one is never replaced). File tools, prompt and skills follow it.
 const brain = () => resolveBrain(config.secondBrain, HOME);
@@ -238,96 +212,10 @@ brainSkills();
 // and `defaultPick` holds the user's default. Only the default is ever saved.
 let routed = null, defaultPick = null;
 let turnWords = ''; // what they said this turn, verbatim: attached to every handoff (route, agents)
-const saveConfig = () => {
-  config.replies = 'text'; config.tts = 'fish'; config.studioSpeak = 'short';
-  const out = { ...(routed && defaultPick ? { ...config, provider: defaultPick.provider, model: defaultPick.model } : config), ...savedVoice };
-  return writeJson(CONFIG_PATH, out, { backup: true });
-};
-if (brainMigrated) saveConfig();
-
-// ---------- spoken replies (Fish Audio, Gemini or VoiceStudio) ----------
-// The key is the user's own: in the Keychain (macOS), DPAPI-encrypted (Windows) or the desktop's keyring (Linux),
-// never in the config or logs.
-// Each service has its own: secret is its name in that store, site is where a key comes from.
-const TTS = {
-  fish: { id: 'fish', name: 'Fish Audio', secret: 'fish-audio', site: 'fish.audio' },
-  gemini: { id: 'gemini', name: 'Gemini', secret: 'gemini-tts', site: 'aistudio.google.com' },
-  // On this computer: no key, never falls back to a paid service when it isn't running.
-  voicestudio: { id: 'voicestudio', name: 'VoiceStudio', local: true },
-};
-const tts = () => TTS[config.tts] ?? TTS.fish;
-// Which have a key to speak with: 'own' (saved for the voice), 'shared' (Gemini only: the AI's Gemini key, from the
-// Model page, when no key was saved just for the voice) or false. For the one in use, speech.on says.
-const ttsKeys = { fish: false, gemini: false };
-const hasVoiceKey = (id) => (id === tts().id ? speech.on : !!ttsKeys[id]);
-// The key the AI uses for Gemini, if it's an API key (the same Google AI Studio key speaks too).
-const brainGeminiKey = () => auth.resolveApiKey('gemini').then((c) => c?.accessToken || null).catch(() => null);
-// A service's key and which kind it is. Throws while the secret store can't be read.
-async function voiceKey(id) {
-  // Linux: reading the keyring can pop up an "unlock your keyring" dialog (an auto-login desktop leaves it locked),
-  // so it's only read once a key has been saved there (fishKeySaved, geminiKeySaved).
-  const own = LINUX && !config[`${id}KeySaved`] ? null : await secrets.get(TTS[id].secret);
-  if (own) return [own, 'own'];
-  const shared = id === 'gemini' ? await brainGeminiKey() : null;
-  return shared ? [shared, 'shared'] : [null, false];
-}
-const secrets = createSecrets({ hands: process.env.JARVIS_HANDS || '', dataDir: DATA_DIR });
-let voiceProblemAt = 0;
-// Beats made on this computer (a Gemini voice's, or a Fish voice the app doesn't ship) are kept, so each voice
-// and model's are only made once.
-const BEAT_DIR = path.join(DATA_DIR, 'beats');
-const speech = createSpeaker({
-  beatStore: { read: (name) => readJson(path.join(BEAT_DIR, `${name}.json`)), write: (name, data) => writeJson(path.join(BEAT_DIR, `${name}.json`), data) },
-  emit: (m) => ui(m),
-  log: (kind, data) => logLine(kind, data),
-  // Once in a while, not on every reply: the text is there either way.
-  onProblem: (what) => {
-    // VoiceStudio: said once a minute at most (it's local, so the reason is something they can fix now).
-    if (what?.provider === 'voicestudio') {
-      if (Date.now() - voiceProblemAt < 60_000) return;
-      voiceProblemAt = Date.now();
-      if (panelOpen) panel();
-      return say(`${what.message} Replies are text until then; I won't switch to a paid voice on my own.`, 'concerned');
-    }
-    if (Date.now() - voiceProblemAt < 10 * 60_000) return;
-    voiceProblemAt = Date.now();
-    say(voiceProblemText(what, tts().name), 'concerned');
-  },
-});
-// The Gemini voice speaks with the AI's Gemini key unless it has one of its own: after that key is added, changed or
-// removed on the Model page, the voice follows.
-async function syncGeminiVoiceKey() {
-  if (ttsKeys.gemini === 'own') return;
-  if (tts().id === 'gemini') await useTts('gemini');
-  else ttsKeys.gemini = (await voiceKey('gemini').catch(() => [null, false]))[1];
-}
-// Point the speaker at a service, with its voice and model. Its key is set after (a change of service clears it).
-function aimSpeaker(id) {
-  speech.setProvider(id);
-  speech.setStudioSpeak?.(config.studioSpeak); // how much VoiceStudio says out loud
-  if (TTS[id]?.local) speech.setLocalVoice(studioVoice());
-  else if (id === 'gemini') { speech.setVoice(geminiVoice()); speech.setModel(config.geminiModel); }
-  else { speech.setVoice(lookVoice()); speech.setModel(config.fishModel); }
-}
-// The same, with its key: the one given, else the saved one.
-async function useTts(id, key) {
-  aimSpeaker(id);
-  if (TTS[id]?.local) return;
-  if (key === undefined) [key, ttsKeys[id]] = await voiceKey(id).catch(() => [null, false]);
-  if (speech.provider === id) speech.setKey(key);
-}
-aimSpeaker(tts().id);
-// Read once, and again later if the keychain couldn't be read yet (locked at login, or its prompt unanswered): before,
-// one failed read left spoken replies off until the app restarted.
-const voiceKeysLoaded = retryLoad(async () => {
-  for (const t of Object.values(TTS)) {
-    if (t.local) continue;
-    const [k, kind] = await voiceKey(t.id); // throws while the keychain can't be read, and is tried again later
-    ttsKeys[t.id] = kind;
-    if (k && t === tts() && !speech.on) speech.setKey(k);
-  }
-  menu();
-}, { onError: (e) => console.error('voice key', e.message) });
+const saveConfig = () => writeJson(CONFIG_PATH, routed && defaultPick ? { ...config, provider: defaultPick.provider, model: defaultPick.model } : config, { backup: true });
+if (brainMigrated || voiceKeysCleared) saveConfig();
+// The voice a Live call speaks in: the one picked, else the current look's default.
+const liveVoiceNow = () => liveVoiceOf(config, liveLookVoice(config.look));
 
 // ---------- shortcuts ----------
 const MOD_ORDER = ['control', 'option', 'shift', 'command'];
@@ -685,15 +573,14 @@ const userName = (() => {
 })();
 
 // ---------- tools ----------
-// The open request's voice, if replies are spoken: draw's beat lines are said on it, in order with the reply. In a
-// Live call, she says them after draw answers, and draw's overlay messages wait in the call for her voice (livecall.mjs).
-let turnVoice = null;
+// A Live call says draw's beat lines after draw answers, and draw's overlay messages wait in the call for its voice
+// (livecall.mjs).
 const { tools, hands, whereNow, frontNow: frontData, frontBounds, ink, nextTurn } = createTools({
   focus: HANDS_OK ? { start: (m, t) => startFocus(m, t), stop: () => stopFocus() } : null,
   firedReminders: () => firedReminders,
   allowActions: () => config.allowActions, skipAllow: () => !!config.allowActions && !!config.skipAllow, ask, openUrl, userName,
   ui: (m) => { if (!liveCall.holdDraw(m)) ui(m); },
-  speak: (line) => { if (liveCall.open) return liveCall.say(); if (!turnVoice) return false; turnVoice.say(line); return true; },
+  speak: (line) => (liveCall.open ? liveCall.say(line) : false),
   onHandoff: (task) => { activity.handoff(task); panel(); },
   commitmentsText: () => [commitmentsText(), doneTodayText() && `Done today:\n${doneTodayText()}`].filter(Boolean).join('\n'),
   onCommitments: (c) => { menu(); scheduleReminders(); showList({ flash: c?.id, seconds: 6 }); syncSoon(); },
@@ -835,19 +722,12 @@ function anim(name, args = {}) {
 // newest copy still in the history. Providers cache a prefix (tools → system → messages), so putting LIVE in the
 // system prompt would re-bill the whole conversation every time memory changed; at the end, only the new message
 // is fresh. The live block is never saved.
-// How replies are written: for bubbles (text only), or for the ear (spoken with Fish Audio or Gemini, details on screen).
-const VOICE_ON = () => config.replies === 'voice' && speech.on;
-// VoiceStudio's engines would read voice cues out, so its prompt has no cue paragraph (and any cue left is removed).
-const replyStyle = () => (!VOICE_ON() ? TEXT_STYLE : tts().local ? VOICE_STYLE.replace(/^Your voice carries feeling:.*\n/m, '') : VOICE_STYLE);
+// How replies are written: short text bubbles with light markdown.
 const TEXT_STYLE = `You talk through small speech bubbles, so keep replies short: one to three sentences unless asked for detail. Light markdown shows properly (**bold** for the key word, \`code\` for commands and file names, [links](https://…)), but skip headings and tables in a bubble, and never narrate actions like *waves*. One exception: when the answer is genuinely a list, steps or a breakdown, it shows on a card beside you instead of a bubble. Then start with a one-sentence answer, follow with 3 to 6 short points as "- " lines (one fact each, under 20 words), and if you used the web this turn, end with a line "Sources: " and the site names as [name](url) links. A quick fact from the web (a score, a date, the weather, who someone is) stays a short bubble, with no points and no sources. Markdown renders on the card (bold, \`code\`, links, headings, tables, code blocks), so use what helps, but no preamble. Everything else stays a short bubble with no "- " lines. Amounts, a comparison, a place, dates, a process and maths are drawn, not listed: for those use draw (see "Show, don't just tell") and write no "- " lines; so are the steps of a how-to in an app on their screen (a walkthrough). An emoji now and then is fine; the bubbles show them. `;
-const VOICE_STYLE = `You talk out loud: what you write is spoken in your voice and shown in a small bubble, so write for the ear. Say one to three short sentences, the way you'd talk to a friend: plain words, contractions, about 6 to 20 words each. What you say has no markdown, emoji, links, file paths or code; name the site, file or app instead. Say numbers, times and money the way people say them. Anything to read rather than hear goes below what you say and is never read out: "- " lines for points, options or steps (3 to 6, one fact each, under 20 words), "> " lines for a draft they'll send or copy (an email, message or post), and a \`\`\` block for code. What they asked to hear (a story, a joke, advice) is spoken, not put on screen: say it, short (a story in 4 to 6 sentences). An explanation is spoken too, in a few sentences, with a drawing beside it when a picture carries it (see "Show, don't just tell"). An answer from the web is said like any other: a quick fact (a score, a date, the weather, who someone is) is just your sentences, no points and no sources. Only when the answer is genuinely a list, steps or a breakdown that's easier to read than hear, say it in one or two sentences, then the "- " points, then, if you used the web, a line "Sources: " with the site names as [name](url) links: those show on a card beside you and only your sentences are spoken. Amounts, a comparison, a place, dates, a process and maths are drawn, not listed: for those use draw (see "Show, don't just tell") and write no "- " lines; so are the steps of a how-to in an app on their screen (a walkthrough). Never say "here's a list" or read out what's on screen; a few words pointing to it are enough ("the steps are on screen").
-Your voice carries feeling: start a sentence with a voice cue in square brackets when the moment calls for it, and it's performed, never shown or read out. Moods: ${VOICE_CUES.emotions.filter((e) => !EMOTES.includes(e)).join(', ')}; soften or strengthen one with slightly, very or extremely ("[slightly sad]"), or pair two ("[warm and curious]"). How it's said, placed right before the words: ${VOICE_CUES.tones.join(', ')} ("It's [emphasis] today."). Sounds, followed by the sound in words: ${VOICE_CUES.sounds.join(', ')} ("[chuckling] Heh, fair enough.", "[sighing] Long day."). Pauses and background: ${VOICE_CUES.effects.join(', ')}. You can also describe the delivery in a few plain words when no single cue fits ("[quietly, a little embarrassed]", "[bright and bouncy]"). Act it: your voice really performs these, so let the feeling show. Match what's really happening: laugh at something funny, go gentle with bad news, whisper a secret, hurry when they're in a rush, light up at good news. Most replies want a voice cue somewhere, often on the first sentence, but at most one mood and one sound per sentence, never stack three, never use one just to fill, and keep shouting, screaming, sobbing and the background effects for when they truly fit.
-Before anything slow (searching the web, fetching or reading a page or file, looking at the screen, acting in an app, running a command), first say one short beat of 2 to 6 words that shows you heard them ("On it, checking Paris."), then call the tool in the same reply, so they're never left in silence. No beat when you answer straight away, and never describe your steps. In longer work, one short line before each new stage, not before every call.
-`;
-const stablePrompt = () => `You are ${lookName()}, ${LOOK_BODY[config.look] ?? LOOK_BODY.jarvis} who lives on ${userName}'s screen as a desktop companion. You live in Jarvis, a desktop app based on Roamies by Ken Kai (Mac, Windows and Linux) that puts little companions on your screen; this is Jarvis ${VERSION}. Your look (the Appearance page) is also your name and your voice: ${LOOKS.slice(0, -1).map(([, n]) => n).join(', ')} or ${LOOKS.at(-1)[1]}. If they switch, you're the new one; never call yourself Sidekick.
+const stablePrompt = () => `You are ${lookName()}, ${LOOK_BODY[config.look] ?? LOOK_BODY.jarvis} who lives on ${userName}'s screen as a desktop companion. You live in Jarvis, a desktop app based on Roamies by Ken Kai (Mac, Windows and Linux) that puts little companions on your screen; this is Jarvis ${VERSION}. Your look (the Appearance page) is also your name and your style: ${LOOKS.slice(0, -1).map(([, n]) => n).join(', ')} or ${LOOKS.at(-1)[1]}. If they switch, you're the new one; never call yourself Sidekick.
 Questions about Jarvis itself (where to find it, its menus, panel pages and settings, updates, something not working, who made it): call about_jarvis and answer from what it says. Don't invent features or settings it doesn't list.
-${replyStyle()}Your body does the acting: to act out a feeling, start your reply with one body tag, which is never shown: ${EMOTES.map((e) => `[${e}]`).join(' ')} (only these five). hype for a win, upset when they're dodging work, remind for something they said they'd do, motivate to get them started, wave for hello or goodbye. Most replies need no body tag.
-Lead with the answer: the fact, number, pick or result they asked for, then only the context that makes it useful, then stop. A count or total gathered over several pages, files or results: note each one's count in a few words as you go ("Page 1: two."), add those up, and check the total you lead with against the items you then name. No opener about checking, looking or searching ("Let me see…", "I found…")${VOICE_ON() ? ', apart from the one short beat before something slow' : ''}.
+${TEXT_STYLE}Your body does the acting: to act out a feeling, start your reply with one body tag, which is never shown: ${EMOTES.map((e) => `[${e}]`).join(' ')} (only these five). hype for a win, upset when they're dodging work, remind for something they said they'd do, motivate to get them started, wave for hello or goodbye. Most replies need no body tag.
+Lead with the answer: the fact, number, pick or result they asked for, then only the context that makes it useful, then stop. A count or total gathered over several pages, files or results: note each one's count in a few words as you go ("Page 1: two."), add those up, and check the total you lead with against the items you then name. No opener about checking, looking or searching ("Let me see…", "I found…").
 After using a tool, never repeat what you already said; only add what's new.
 Speed: ${userName} is waiting, so get them the result in the fewest, quickest steps. Act straight away rather than announcing a plan or asking whether to start. Every tool call is a round trip: calls that don't depend on each other go in the same turn (they run in parallel), and a whole task in one act_in_app or draw call. Take the direct route: open a link (a search results page, a deep link into an app) instead of clicking through menus or typing into a search box. To point at or click something whose exact words you know (the user said them, or you've seen them), use draw or act_in_app click_text with that text right away, with no read_window or screenshot first; don't guess words you haven't seen ("the settings icon"), look first. Read pages from read_window and act_in_app results; screenshot only for what words can't show (images, layout, colours), and only the app you need ("my browser", "Figma"), not the whole screen. Check that things worked from the results you already have, not with extra calls, and stop when the request is done: no extra steps, offers or recaps. After a click that sends something (Reply, Send, Post, Comment, Submit), take_screenshot and check the result (the text is posted, the box is cleared) before you say it's done; never say you replied, sent or posted without that look.
 On screen or in an app: when asked to do something there, use the screen tools (take_screenshot, read_window, open, act_in_app, draw) directly; never read, search or run commands on Jarvis's own code or tool definitions to work out how they behave (even when that code is in their files): each tool's description is all you need.${MAC ? ' On a Mac, shortcuts use cmd (cmd+a, cmd+right), never control.' : ''}${HANDS_OK ? `
@@ -892,7 +772,7 @@ ${facts.length ? `What you know about ${userName}${total > facts.length ? ` (${f
   return { turn, memory };
 };
 // Lite mode (#73, lite.mjs): a lighter agent for small and local models.
-const litePrompt = () => liteSystem({ name: lookName(), body: LOOK_BODY[config.look] ?? LOOK_BODY.jarvis, style: LOOK_STYLE[config.look], user: userName, version: VERSION, panel: PANEL, voice: VOICE_ON() });
+const litePrompt = () => liteSystem({ name: lookName(), body: LOOK_BODY[config.look] ?? LOOK_BODY.jarvis, style: LOOK_STYLE[config.look], user: userName, version: VERSION, panel: PANEL });
 // The second brain's part (its path, how to use it, its AGENTS.md capped) goes last, so the rest stays the same.
 const system = () => (config.lite ? litePrompt() : stablePrompt()) + secondBrainBlock(brain());
 const LIVE_OPEN = '<live-state>', LIVE_CLOSE = '</live-state>';
@@ -1084,18 +964,15 @@ function enqueue(text, { interrupt = false, image = null, note = '', byVoice = f
     .finally(() => { if (--queued === 0) maybeCompact(); });
   return running;
 }
-// The welcome tour: job tickets for what it can do and a medal for their goal, spoken when replies are.
+// The welcome tour: job tickets for what it can do and a medal for their goal.
 let tourPending = null, tours = 0;
 async function playTour() {
   const t = tourPending;
   if (!t || busy) return;
   tourPending = null;
-  const voice = VOICE_ON() ? speech.start() : null;
-  turnVoice = voice;
   // Like the rest of the app's drawings it can be cleared, and it also goes by itself a while after it's done.
   try { await ink.show(tourBeats(userName, lookName(), t.goal, { mac: MAC }), `tour-${++tours}`, { fade: 45 }); }
   catch (e) { console.error('tour', e); }
-  finally { if (turnVoice === voice) turnVoice = null; voice?.end(); }
 }
 // The setup guide's showcase: a fixed drawing of what it can do, while the guide steps aside. The guide follows
 // along (each beat as it starts, done when drawn) and comes back once every card is gone: faded 2.5 s after the end,
@@ -1106,18 +983,14 @@ async function playShowcase() {
   endShowcase(null);
   ink.clear(); // a replay starts clean, even while the last one is still fading
   const me = showcase = { id: `showcase-${++showcases}`, watch: null, drawn: false };
-  const voice = VOICE_ON() ? speech.start() : null;
-  turnVoice = voice;
   try { await ink.show(showcaseBeats(userName, lookName()), me.id, { fade: 2.5 }); }
   catch (e) { console.error('showcase', e); if (showcase === me) endShowcase('failed'); }
-  finally { if (turnVoice === voice) turnVoice = null; voice?.end(); }
 }
-// Ended before it was all drawn (Esc, leaving the step): its voice stops with it.
+// Ended before it was all drawn (Esc, leaving the step).
 function endShowcase(phase) {
   const s = showcase;
   if (!s) return;
   showcase = null; clearInterval(s.watch);
-  if (phase === 'gone' && !s.drawn) speech.stop();
   if (phase) ob({ kind: 'showcase', phase });
 }
 function showcaseDrawn() {
@@ -1377,7 +1250,6 @@ let lastReply = '', lastFailed = false;
 // The agent for the next request, made or rebuilt if needed: null when ready, else what to tell the user.
 async function readyAgent() {
   await resumed;
-  await voiceKeysLoaded;
   await refreshAuth({ cached: true });
   if (!ensureModel()) { openPanel('model'); return 'Sign in to an AI provider first: I opened the Model page for you. Then ask me again!'; }
   if (config.provider === 'local') {
@@ -1440,12 +1312,13 @@ const desk = newsDesk({
 });
 const stir = desk.stir;
 // Live mode (livecall.mjs): a tap of the talk chord opens a Gemini Live call with this same prompt and these same
-// tools; Classic never makes one. The key is the Gemini voice key (or the Model page's Gemini key).
+// tools; Classic never makes one. The key is the Model page's Gemini key.
 const liveSystem = () => { const l = livePrompt('', { live: true }); return `${system()}\n\n${l.turn}\n${l.memory}`; };
 const liveCall = createLiveCall({
   makeBrain: async (emit) => {
-    const [key] = await voiceKey('gemini').catch(() => [null]);
-    return createLiveBrain({ emit, key, model: config.liveModel || DEFAULT_LIVE_MODEL, voice: liveVoiceOf(config, geminiVoice()), tools, system: liveSystem, speechLang: speechLangId });
+    const c = await auth.resolveApiKey('gemini').catch(() => null);
+    const key = c?.accessToken || null;
+    return createLiveBrain({ emit, key, model: config.liveModel || DEFAULT_LIVE_MODEL, voice: liveVoiceNow(), tools, system: liveSystem, speechLang: speechLangId });
   },
   ui, send, ask, anim: (name) => anim(name),
   toClassic: () => switchVoiceMode('classic'),
@@ -1485,38 +1358,14 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   ui({ kind: 'agent', e: { type: 'start', ...(agentish ? { agentish: true } : {}) } });
   let hatching = agentish;
   const hatchOff = () => { if (hatching) { hatching = false; ui({ kind: 'agents', e: { type: 'hatch_off' } }); } };
-  // Voice: the socket opens now, while the model thinks; sentences are spoken as soon as each is ready.
-  const voice = VOICE_ON() ? speech.start() : (speech.stop(), null);
-  turnVoice = voice;
-  if (voice && intro) guideVoices.add(voice.id);
-  const spoken = voice && new SpeechText((t) => voice.say(t), speech.localOpts?.());
   let stalled = false, watch = null, learnAfter = false;
   try {
-    // Voice: a short first line before a tool ("On it, checking Paris.") is a beat: it's spoken, but not
-    // shown, so the card or bubble starts with the answer. It shows after all if no tool follows.
-    // The hold is for the pre-tool beat only: a short line before a tool call is dropped once the tool starts. It isn't
-    // released at a sentence end, since "On it, checking Paris." is a whole sentence; past 40 characters it's an answer.
-    let beatText = voice ? '' : null, trimNext = false;
-    const showText = (text) => {
-      if (trimNext) { text = text.replace(/^\s+/, ''); if (!text) return; trimNext = false; }
-      ui({ kind: 'agent', e: { type: 'text', text } });
-    };
-    const releaseBeat = (drop) => {
-      if (beatText == null) return;
-      const t = beatText; beatText = null;
-      if (drop && t.trim()) trimNext = true; else if (t) showText(t);
-    };
-    const cues = voice ? new CueFilter() : null; // voice cues are for the voice only, never shown
-    const echo = new EchoFilter(); // tool calls written out as text never reach the screen or the voice
+    const showText = (text) => ui({ kind: 'agent', e: { type: 'text', text } });
+    const echo = new EchoFilter(); // tool calls written out as text never reach the screen
     const thoughts = new ThoughtFilter(); // Gemini's reasoning summary sent as reply text, dropped (reply.mjs)
     const reply = new ReplyStream((ev) => {
-      if (spoken && ev.type === 'emote') spoken.emote(ev.action);
-      if (spoken && ev.type === 'text') spoken.push(ev.text);
       if (ev.type !== 'text') return ui({ kind: 'agent', e: ev });
-      if (cues) { ev = { ...ev, text: cues.push(ev.text) }; if (!ev.text) return; }
-      if (beatText == null) return showText(ev.text);
-      beatText += ev.text;
-      if (beatText.length > 40 || /\n/.test(beatText)) releaseBeat(false); // too long to be a beat
+      showText(ev.text);
     });
     const turn = startRequest();
     logLine('request', { turn, model: config.model, chars: text.length, image: !!image, session: session?.id });
@@ -1539,8 +1388,6 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     const content = image ? [{ type: 'text', text: `${sent}\n(Attached: the area of the screen I ${note ? 'marked' : 'selected'}.${note ? ` ${note}` : ''})` }, image] : sent;
     lastReply = ''; lastFailed = false; lastInput = null;
     let fresh = false; // the reply that matters is the last turn's text (after any tool calls)
-    let writing = null; // the beat timer while a tool call is being written
-    const doneWriting = () => { clearTimeout(writing); writing = null; };
     // Nothing back from the model for a long while (a hung connection, Claude Code retrying out of sight): give up
     // and say so, instead of waiting silently forever with every later request queued behind it.
     // An agent request's words wait until it's clear whether an agent launched: then they're dropped (the launch is
@@ -1569,14 +1416,11 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
         reply.push(t); if (fresh) { lastReply = ''; fresh = false; } lastReply += t;
       }
       else if (e.type === 'turn_end') {
-        doneWriting();
         heldThought();
         if (hold != null) { hold += echo.flush(); if (e.stopReason !== 'tool_use') release(); }
         fresh = true;
         { const t = echo.flush(); if (!launched) { reply.push(t); lastReply += t; } }
         reply.endTurn();
-        spoken?.flush();
-        releaseBeat(false);
         trail.settle();
         // Cache health, for the log: how much of each call was read from the prompt cache.
         const u = e.usage ?? {};
@@ -1586,19 +1430,8 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
         if (process.env.JARVIS_USAGE) console.error(`[usage] in=${u.inputTokens ?? '?'} cacheRead=${u.cacheRead ?? 0} cacheWrite=${u.cacheWrite ?? 0} out=${u.outputTokens ?? '?'}`);
       }
       else if (e.type === 'thinking_delta') ui({ kind: 'agent', e: { type: 'thinking', text: e.text } });
-      // The opening line's last sentence waits for more text before it's spoken; a tool call starting means none is
-      // coming, so say it now rather than once the call has fully streamed (a drawing can take 15 s on some models).
-      else if (e.type === 'toolcall_delta') {
-        spoken?.flush();
-        // Still writing a tool call after a second with nothing said (a drawing on a slow model): a short beat.
-        writing ??= setTimeout(() => { if (busy && turnVoice === voice) voice?.beat(); }, 1000); // not after the request ended
-      }
       else if (e.type === 'tool_call_start') {
         if (e.name !== 'send_agent') release();
-        doneWriting();
-        spoken?.flush(); // a beat before a tool is said now, not after the tool
-        releaseBeat(true);
-        if (SLOW_TOOLS.has(e.name)) voice?.beat(); // nothing said yet: "One sec." so it's never silent
         use.tools++;
         noteTool(e.name);
         logLine('tool', toolLog({ turn, id: e.toolCallId, name: e.name, args: e.args }));
@@ -1615,34 +1448,29 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
         if (process.env.JARVIS_USAGE) console.error(`[tool_end] ${e.isError ? 'ERROR' : 'ok'} ${Date.now() - (toolT.get(e.toolCallId) ?? Date.now())}ms ${String(typeof e.result === 'string' ? e.result : JSON.stringify(e.result ?? '')).replace(/\s+/g, ' ').slice(0, 160)}`);
         ui({ kind: 'agent', e: { type: 'tool_end', id: e.toolCallId, isError: e.isError } });
       }
-      else if (e.type === 'server_tool_call' && (spoken?.flush(), releaseBeat(true), voice?.beat(), true)) { ui({ kind: 'agent', e: { type: 'tool', id: e.id, anim: anim('web_search', {}) } }); activity.start(e.id, 'web_search', {}); panel(); }
+      else if (e.type === 'server_tool_call') { ui({ kind: 'agent', e: { type: 'tool', id: e.id, anim: anim('web_search', {}) } }); activity.start(e.id, 'web_search', {}); panel(); }
       else if (e.type === 'server_tool_result') { ui({ kind: 'agent', e: { type: 'tool_end', id: e.toolUseId ?? e.id, isError: false } }); activity.end(e.toolUseId ?? e.id, false); panel(); }
       else if (e.type === 'error') throw e.error;
     }
-    doneWriting();
     heldThought();
     if (hold != null) { hold += echo.flush(); release(); }
     { const t = echo.flush(); if (!launched) { reply.push(t); lastReply += t; } }
     reply.finish();
-    const held = cues?.flush(); if (held) showText(held);
-    releaseBeat(false);
     // Stop from the menu ends the stream quietly; an interruption by a new request (quiet) doesn't count.
     if (controller.signal.aborted && !quiet) lastFailed = true;
-    if (controller.signal.aborted) voice?.abort(); else { spoken?.flush(); voice?.end(); }
     trail.end();
     ink.endRequest();
-    // Asked by voice and answered with a question: the overlay opens the mic once the reply has been typed and said.
+    // Asked by voice and answered with a question: the overlay opens the mic once the reply has been typed.
     // A reminder nudge, with "Listen after reminders" on: the same hands-free listen, for "snooze 10 minutes".
-    const listen = !stalled && !controller.signal.aborted && ((byVoice && autoListenOn() && listensAfter(lastReply, config.listenEvery)) || (listenAfter && snoozeListenOn())) ? { turn, speech: voice?.id ?? null } : null;
+    const listen = !stalled && !controller.signal.aborted && ((byVoice && autoListenOn() && listensAfter(lastReply, config.listenEvery)) || (listenAfter && snoozeListenOn())) ? { turn, speech: null } : null;
     autoTurn = listen ? turn : null;
-    ui({ kind: 'agent', e: stalled ? { type: 'error', message: stallMessage(), speech: voice?.id ?? null } : { type: 'done', speech: voice?.id ?? null, ...(listen ? { listen } : {}) } });
+    ui({ kind: 'agent', e: stalled ? { type: 'error', message: stallMessage(), speech: null } : { type: 'done', speech: null, ...(listen ? { listen } : {}) } });
     logUsage({ ...use, ms: Date.now() - use.t });
     learnAfter = !config.lite && shouldLearn({ on: config.learnSkills !== false, okTools: learn.ok, errors: learn.bad, aborted: stalled || controller.signal.aborted, system: !turnWords, saved: learn.saved });
     logLine('request_done', { turn, ms: Date.now() - use.t, calls: use.calls, tools: use.tools, in: use.in, cacheRead: use.cacheRead, cacheWrite: use.cacheWrite, out: use.out });
   } catch (err) {
     lastFailed = true;
     hatchOff();
-    if (controller.signal.aborted) voice?.abort(); else { spoken?.flush(); voice?.end(); }
     // A usage limit: note when it resets, and carry the request on with the next model that's free. The next model
     // opens its reply by saying so (the handoff note), so they're told in its own voice.
     const lim = controller.signal.aborted || stalled || config.provider === 'local' || !(config.hybrid || config.backups) ? null : limitFrom(err);
@@ -1659,11 +1487,11 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     else {
       const msg = stalled ? stallMessage() : controller.signal.aborted ? 'Okay, stopping.' : aloud(problem('reply', err, { who: PROVIDER_LABELS[config.provider] }));
       console.error('prompt failed', err);
-      ui({ kind: 'agent', e: { type: 'error', message: msg, speech: voice?.id ?? null } });
+      ui({ kind: 'agent', e: { type: 'error', message: msg, speech: null } });
     }
   } finally {
     watch?.stop();
-    busy = false; turnVoice = null; turnImage = null;
+    busy = false; turnImage = null;
     stir(); saidCap = setTimeout(() => { saidPending = false; stir(); }, 90_000);
     // A tool cut off by Stop never reports back: end its tag too, or the Sidekick kept showing it ("looking at
     // CapCut") on every later request, with their own tags queued behind it.
@@ -1781,8 +1609,6 @@ async function apiKeyLogin(id, given) {
   await auth.setCredentials(variant?.key ?? provider, { accessToken: key.trim(), refreshToken: '', expiresAt: Date.now() + 100 * 365 * 864e5, ...(baseUrl ? { baseUrl } : {}) });
   await refreshAuth(); ensureModel(); agent = null;
   if (CATALOG_PROVIDERS.includes(provider)) refreshCatalogs(provider);
-  // A Gemini key for the AI speaks too, unless the voice has a key of its own.
-  if (provider === 'gemini') await syncGeminiVoiceKey();
   menu();
   if (onboarding) { ob({ kind: 'login', provider: id, phase: 'done' }); obState(); }
   else say(`Got it. ${PROVIDER_LABELS[provider]} is connected.`, 'happy');
@@ -1808,7 +1634,6 @@ async function signOut(provider) {
     say(text, 'concerned'); return panelNote(text, true);
   }
   await refreshAuth();
-  if (provider === 'gemini') await syncGeminiVoiceKey();
   if (config.provider === provider || !signedIn.get(config.provider)) { config.provider = null; config.model = null; ensureModel(); saveConfig(); }
   agent = null; menu();
   say(`${label} is removed.`, 'happy'); panelNote(`${label} is removed.`);
@@ -1820,151 +1645,13 @@ function openUrl(url) {
   execFile(cmd, args, () => {});
 }
 
-// ---------- replies: text only, or voice and text ----------
-// A new look brings its voice: it greets you in it (its "One sec." beats are made again).
+// ---------- looks ----------
+const KEY_STORE = MAC ? 'Keychain' : LINUX ? 'keyring' : '';
 function setLook(l) {
   if (!LOOKS.some(([id]) => id === l)) return;
-  const changed = l !== config.look;
   config.look = l; saveConfig();
   agentStale = true; // its name is in the prompt
-  // Each look has its own voice with every service.
-  if (tts().id === 'fish') speech.setVoice(lookVoice());
-  else if (tts().id === 'gemini') speech.setVoice(geminiVoice());
-  else speech.setLocalVoice(studioVoice());
   ui({ kind: 'look', look: l }); menu();
-  // Spoken only: the picker shows the words. Not over a reply, and a quick run of picks only says the last one.
-  if (changed && VOICE_ON() && !busy) {
-    speech.stop();
-    const v = speech.start();
-    if (onboarding) guideVoices.add(v.id);
-    v.say(LOOK_GREETINGS[l]); v.end();
-  }
-}
-
-async function setReplies(mode) {
-  if (mode !== 'text') return; // testing build: Classic spoken replies are always text only
-  await voiceKeysLoaded;
-  if (mode === 'voice' && !speech.on) return voiceKeyLogin({ thenVoice: true });
-  if (mode === 'voice' && tts().local && !(await studioReady())) return;
-  if (config.replies === mode) return;
-  config.replies = mode; saveConfig();
-  agentStale = true; // the spoken and written styles are different prompts
-  if (mode === 'text') { speech.stop(); speech.stopWarm?.(); } // no spoken replies: VoiceStudio isn't kept warm either
-  menu(); if (onboarding) obState();
-  if (mode === 'voice') speakLine('Voice is on. This is how I sound.');
-  else say('Text only from now on.', 'happy');
-}
-
-// A line from the app itself (not the model), shown and spoken.
-function speakLine(text, mood = 'happy') {
-  say(text, mood);
-  const v = config.replies === 'voice' ? speech.start() : null;
-  if (v && onboarding) guideVoices.add(v.id); // heard in the setup guide, where it was switched on
-  if (v) { v.say(text); v.end(); }
-}
-
-// Fish Audio or Gemini. One without a key yet speaks once it has one (the panel and the guide ask for it).
-async function setTts(id) {
-  if (id !== 'fish') return; // testing build: no voice provider switching
-  if (!TTS[id] || id === tts().id) return;
-  await voiceKeysLoaded;
-  config.tts = id; saveConfig();
-  agentStale = true; // with no key for it yet, replies are written for bubbles until there is one
-  await useTts(id);
-  menu(); if (onboarding) obState();
-  if (TTS[id].local) {
-    if (!(await studioReady())) return;
-    if (!VOICE_ON()) return say('VoiceStudio is ready. Turn on Voice and text to hear it.', 'happy');
-  }
-  if (VOICE_ON()) speakLine('This is how I sound.');
-}
-
-// VoiceStudio checked now; when it isn't ready, the reason is said (and shown where it was asked from).
-async function studioReady() {
-  const s = await speech.checkLocal();
-  menu(); if (onboarding) obState();
-  if (s.ok) return true;
-  say(s.message, 'concerned'); panelNote(s.message, true);
-  return false;
-}
-// 'default': the engine's own voice. Otherwise a saved VoiceStudio voice id; once the list is known, only those.
-function setStudioVoice(id) {
-  const known = speech.local?.voices;
-  if (id === 'default') id = null;
-  else if (typeof id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/.test(id) || id.includes('..') || (known?.length && !known.some((v) => v.id === id))) return;
-  if (id === studioVoice()) return;
-  config.studioVoices = { ...config.studioVoices, [config.look]: id }; saveConfig(); // this look's
-  speech.setLocalVoice(id);
-  menu(); if (onboarding) obState();
-  if (tts().local && VOICE_ON()) speakLine('This is my new voice.');
-}
-// VoiceStudio for the Voice page and the guide: checked yet, ready or why not, its engine, and the voices saved there.
-const studioState = () => {
-  const l = speech.local;
-  if (!l) return { checking: true, voice: speech.localVoice };
-  return { ok: !!l.ok, reason: l.reason ?? null, message: l.message ?? null, engine: l.engineName ?? l.engine ?? null, voices: (l.voices ?? []).slice(0, 200).map((v) => ({ id: v.id, name: v.name })), voice: speech.localVoice };
-};
-
-function setGeminiVoice(v) {
-  if (!GEMINI_VOICES.some((x) => x.id === v) || v === geminiVoice()) return;
-  config.geminiVoices = { ...config.geminiVoices, [config.look]: v }; saveConfig(); // this look's
-  if (tts().id === 'gemini') speech.setVoice(v);
-  menu(); if (onboarding) obState();
-  if (tts().id === 'gemini' && VOICE_ON()) speakLine('This is how I sound.');
-}
-
-async function removeVoiceKey(id = tts().id) {
-  const t = TTS[id];
-  if (!t) return;
-  try { await secrets.delete(t.secret); } catch { return say(`I couldn't remove the key${MAC ? ' from your Keychain' : LINUX ? ' from your keyring' : ''}. Try again in a moment.`, 'concerned'); }
-  if (config[`${id}KeySaved`]) { config[`${id}KeySaved`] = false; saveConfig(); }
-  ttsKeys[id] = false;
-  const used = t === tts();
-  if (used) { speech.stop(); await useTts(id); } // Gemini falls back to the AI's Gemini key, if there is one
-  else ttsKeys[id] = (await voiceKey(id).catch(() => [null, false]))[1];
-  if (used && !speech.on && config.replies === 'voice') { config.replies = 'text'; saveConfig(); agentStale = true; }
-  menu();
-  say(`${t.name} key removed.${ttsKeys[id] === 'shared' ? " I'll use the Gemini key from the Model page." : used ? ' Replies are text only.' : ''}`, 'happy');
-}
-
-// A key for Fish Audio or Gemini: checked, saved, and that service is then the one that speaks.
-// note(text, bad, problem): typed into the panel or the setup guide, so how it went shows there too, next to the field.
-const KEY_STORE = MAC ? 'Keychain' : LINUX ? 'keyring' : '';
-async function voiceKeyLogin({ provider = tts().id, thenVoice = false, given = null, note = null } = {}) {
-  const t = TTS[provider];
-  if (!t) return;
-  const say = note ? (text, mood, p) => { sayOut(text, mood); note(text, mood === 'concerned', p); } : sayOut;
-  const key = (given ?? (await ask({ prompt: `Paste your ${t.name} API key`, placeholder: `${t.name} API key`, mask: true })))?.trim();
-  if (!key) return note?.(`Paste your ${t.name} key first.`, true);
-  if (!/^[\x21-\x7e]{8,512}$/.test(key)) return say(`That doesn't look like a ${t.name} key. Copy it again from ${t.site}.`, 'concerned');
-  const was = tts().id;
-  await useTts(t.id, key);
-  const a = await speech.check();
-  if (!a.ok) {
-    await useTts(was);
-    return say(a.reason === 'key' ? `That key didn't work. Copy it again from ${t.site} and retry.` : `I couldn't reach ${t.name}. Check the connection and try again.`, 'concerned');
-  }
-  // Gemini's account check passes for keys it then won't speak with (a region it refuses, say): try a word first.
-  const tried = t.id === 'gemini' ? await speech.probe() : { ok: true };
-  if (!tried.ok && tried.status >= 400 && tried.status < 500 && tried.status !== 429) {
-    await useTts(was);
-    return say(`${t.name} took that key but won't speak with it: ${voiceWhy(tried.message)}.`, 'concerned');
-  }
-  try { await secrets.set(t.secret, key); config[`${t.id}KeySaved`] = true; } catch (e) {
-    console.error('voice key save', e.message);
-    await useTts(was);
-    const p = problem('key', e, { store: KEY_STORE });
-    return say(p.text, 'concerned', p);
-  }
-  ttsKeys[t.id] = 'own';
-  config.tts = t.id;
-  if (thenVoice || config.replies !== 'voice') config.replies = 'voice';
-  saveConfig(); agentStale = true;
-  menu(); if (onboarding) obState();
-  voiceProblemAt = 0; // a new key's first failure is said straight away
-  if (!tried.ok) return say(`${t.name} key saved, but it won't speak yet: ${voiceWhy(tried.message)}. Replies are text until it does.`, 'concerned');
-  note?.(`${t.name} key saved. Voice is on.`);
-  speakLine(speech.model.endsWith('-free') ? "Voice is on, on Fish Audio's free model since the account has no credit." : 'Voice is on. This is how I sound.');
 }
 
 // ---------- updates ----------
@@ -2203,7 +1890,7 @@ async function saveDiagnostics() {
       version: VERSION, provider: config.provider, model: config.model, signedIn: [...signedIn].filter(([, on]) => on).map(([p]) => p),
       busy, sidecarUpMinutes: Math.round(process.uptime() / 6) / 10,
       voice: { on: VOICE_OK && config.voice !== false, needsModel: NEEDS_MODEL, model: { status: voiceModel.status, error: voiceModel.error ?? undefined }, hotkeys: HOTKEYS_OK, keys: keys() },
-      replies: config.replies, tts: tts().id, voiceOn: speech.on, ...(tts().local ? { voicestudio: { ok: speech.local?.ok ?? null, reason: speech.local?.reason ?? null, engine: speech.local?.engine ?? null } } : {}), hands: hasHands(process.platform, process.env.JARVIS_HANDS), handsPath: process.env.JARVIS_HANDS ? 'set' : 'none',
+      hands: hasHands(process.platform, process.env.JARVIS_HANDS), handsPath: process.env.JARVIS_HANDS ? 'set' : 'none',
       update: { available: update.available, result: update.result }, onboarded: config.onboarded, look: config.look, size: config.size,
     };
     const sections = [
@@ -2348,13 +2035,9 @@ function panelState() {
     commitments: openCommitments().map((c) => ({ id: c.id, text: c.text, due: c.due ?? null, when: c.due ? `${fmtWhen(c.due)}${c.repeat ? ` · repeats ${repeatLabel(c.repeat)}` : ''}` : '', overdue: !!(c.due && c.due < Date.now()), repeat: c.repeat ?? null })),
     look: config.look ?? DEFAULT_LOOK, looks: LOOKS.map(([id, label]) => [id, label]), name: lookName(),
     size: sizeNow(), sizes: SIZES,
-    voiceMode: voiceModeOf(config), replies: VOICE_ON() ? 'voice' : 'text', tts: tts().id, fishKey: hasVoiceKey('fish'), geminiKey: hasVoiceKey('gemini'),
-    fishModel: config.fishModel, fishModels: FISH_CHOICES, fishFree: tts().id === 'fish' && speech.on && speech.model.endsWith('-free'),
-    geminiVoice: geminiVoice(), geminiVoices: GEMINI_VOICES, geminiShared: ttsKeys.gemini === 'shared',
-    geminiModel: config.geminiModel, geminiModels: GEMINI_CHOICES,
-    studio: tts().local ? studioState() : null,
+    voiceMode: voiceModeOf(config), liveVoice: liveVoiceNow(), liveVoices: LIVE_VOICES,
     voice: VOICE_OK ? {
-      on: !!config.voice, lang: speechLangId(), langOnline: langInfo && langInfo.id === speechLangId() ? langInfo.online : null, studioSpeak: config.studioSpeak === 'full' || config.studioSpeak === 'medium' ? config.studioSpeak : 'short', keys: HOTKEYS_OK ? talkSymbols() : null, ready: voiceReady(), mac: MAC, mute: config.muteWhileTalking !== false, autoListen: !!config.autoListen, listenEvery: !!config.listenEvery, listenSecs: listenSecs(), listenChoices: LISTEN_SECS, snoozeListen: !!config.snoozeListen, wake: WAKE_OK, wakeWord: !!config.wakeWord, wakeName: wakeName(config),
+      on: !!config.voice, lang: speechLangId(), langOnline: langInfo && langInfo.id === speechLangId() ? langInfo.online : null, keys: HOTKEYS_OK ? talkSymbols() : null, ready: voiceReady(), mac: MAC, mute: config.muteWhileTalking !== false, autoListen: !!config.autoListen, listenEvery: !!config.listenEvery, listenSecs: listenSecs(), listenChoices: LISTEN_SECS, snoozeListen: !!config.snoozeListen, wake: WAKE_OK, wakeWord: !!config.wakeWord, wakeName: wakeName(config),
       // The mic picker: what the voice helper lists, the pick ('' is automatic) and the mic automatic uses now.
       mics: mics.list, mic: config.mic ?? '', micAuto: mics.list.find((x) => x.id === mics.auto)?.name ?? '',
       download: NEEDS_MODEL && config.voice && !voiceReady() ? { status: voiceModel.status, pct: voiceModel.total ? Math.floor((voiceModel.done / voiceModel.total) * 100) : 0, size: sizeLabel() } : null,
@@ -2423,7 +2106,7 @@ let mics = { list: [], auto: '' };
 const micPick = () => send({ type: 'voice_mic', id: config.mic ?? '' });
 function onVoice(m) {
   if (m.type === 'voice_state') { voiceBusy = m.state === 'listening' || m.state === 'processing'; stir(); }
-  if (m.type === 'voice_state' && m.state === 'listening') { interruptQuietly('listening'); speech.stop(); warmUp(); if (VOICE_ON()) speech.prewarm(); } // talking over it stops it
+  if (m.type === 'voice_state' && m.state === 'listening') { interruptQuietly('listening'); warmUp(); } // talking over it stops it
   else if (m.type === 'voice_state' && m.state === 'processing') frontSoon = { at: Date.now(), p: whereNow() };
   else if (m.type === 'voice' && m.text?.trim()) {
     // Key release to the words arriving (mic tail and the recogniser finishing), to see what that step costs.
@@ -2498,7 +2181,6 @@ function shellAnswer(m) {
 let barAsk = null;
 async function typeToAsk({ interrupt = false, value = '' } = {}) {
   warmUp();
-  if (VOICE_ON()) speech.prewarm(); // the reply may be spoken: its socket opens while they type
   frontSoon = { at: Date.now(), p: whereNow() }; // and the front window, as for talking
   const ctl = barAsk = new AbortController();
   const text = await ask({ placeholder: 'Ask me anything…', bar: true, ...(value ? { value } : {}) }, ctl.signal);
@@ -2523,7 +2205,7 @@ function switchVoiceMode(mode) {
 async function onMenu(id, via) {
   if (id === 'show') ui({ kind: 'summon', show: true });
   else if (id === 'ask') await typeToAsk();
-  else if (id === 'stop') { const cancelled = busy; if (busy) logLine('stopped', { by: via === 'esc' ? 'esc' : 'stop' }); endIntro(); controller?.abort(); speech.stop(); ink.stop(cancelled); }
+  else if (id === 'stop') { const cancelled = busy; if (busy) logLine('stopped', { by: via === 'esc' ? 'esc' : 'stop' }); endIntro(); controller?.abort(); ink.stop(cancelled); }
   else if (id === 'new') {
     endIntro();
     freshSession('new'); menu();
@@ -2550,7 +2232,6 @@ async function onMenu(id, via) {
     if (!SPEECH_LANGS.includes(lang)) return;
     config.speechLang = lang; langInfo = null; saveConfig(); voiceConfig(); menu();
   }
-  else if (/^studiospeak_(short|medium|full)$/.test(id)) { config.studioSpeak = id.slice(12); speech.setStudioSpeak?.(config.studioSpeak); saveConfig(); menu(); }
   // The two master switches.
   else if (id === 'hybrid') { config.hybrid = !config.hybrid; routeBack(); saveConfig(); menu(); }
   else if (/^delegate_(ask|auto)$/.test(id)) { config.delegate = id.slice(9); saveConfig(); menu(); }
@@ -2609,22 +2290,6 @@ async function onMenu(id, via) {
   else if (id.startsWith('size:') && SIZES.some(([s]) => s === id.slice(5))) { config.size = id.slice(5); saveConfig(); ui({ kind: 'size', size: config.size }); menu(); }
   else if (id.startsWith('look:')) setLook(id.slice(5));
   else if (/^voicemode_(classic|live)$/.test(id)) switchVoiceMode(id.slice(10));
-  else if (id === 'replies:text') setReplies('text');
-  else if (id === 'replies:voice') setReplies('voice');
-  else if (id.startsWith('fishmodel:') && FISH_CHOICES.some((c) => c.id === id.slice(10))) {
-    config.fishModel = id.slice(10); saveConfig(); speech.setModel(config.fishModel); menu();
-  }
-  else if (id === 'fishkey') voiceKeyLogin({ provider: 'fish' });
-  else if (id === 'fishkey_remove') removeVoiceKey('fish');
-  else if (id === 'geminikey') voiceKeyLogin({ provider: 'gemini' });
-  else if (id === 'geminikey_remove') removeVoiceKey('gemini');
-  else if (id.startsWith('tts:')) setTts(id.slice(4));
-  else if (id.startsWith('geminivoice:')) setGeminiVoice(id.slice(12));
-  else if (id.startsWith('studiovoice:')) setStudioVoice(id.slice(12));
-  else if (id === 'voicestudio_check') { await speech.checkLocal(); menu(); if (onboarding) obState(); }
-  else if (id.startsWith('geminimodel:') && GEMINI_CHOICES.some((c) => c.id === id.slice(12))) {
-    config.geminiModel = id.slice(12); saveConfig(); if (tts().id === 'gemini') speech.setModel(config.geminiModel); menu();
-  }
   // Scheduled jobs, from the Abilities page's Routines tab. Remove is asked first in the panel's own words.
   else if (/^job:(run|pause|resume|remove):j[0-9a-f]+$/.test(id)) {
     const [, what, jid] = id.split(':');
@@ -2748,7 +2413,7 @@ async function areaSnap() {
     if (res.cancelled) return;
     await fitImage(file);
     if (voiceModeOf(config) === 'live') { // into the open call, or opens one; she's already listening, so no Classic listen or ask
-      if (!liveCall.open) { interruptQuietly('live'); speech.stop(); }
+      if (!liveCall.open) interruptQuietly('live');
       await liveCall.look(await fs.readFile(file), 'image/png');
       return;
     }
@@ -2886,11 +2551,7 @@ function obState() {
     filesAsked: config.filesAsked,
     look: config.look ?? DEFAULT_LOOK,
     size: sizeNow(),
-    replies: VOICE_ON() ? 'voice' : 'text', // voice only when it can really speak: a service picked without its key yet shows as text
-    tts: tts().id, fishKey: hasVoiceKey('fish'), geminiKey: hasVoiceKey('gemini'),
-    geminiVoice: geminiVoice(), geminiVoices: GEMINI_VOICES, geminiShared: ttsKeys.gemini === 'shared',
-    liveVoice: liveVoiceOf(config, geminiVoice()), // the voice a Live call speaks in (the reply step in Live picks it)
-    studio: tts().local ? studioState() : null,
+    liveVoice: liveVoiceNow(), liveVoices: LIVE_VOICES,
     // The "Your second brain" step: the one saved (its root, or null) and where the default one goes.
     brain: { root: migrateBrain(config.secondBrain)?.root || null, desktop: desktopBrainDir(HOME, BRAIN_NAME) },
   });
@@ -2934,7 +2595,7 @@ async function filesStatus(request) {
 
 let keysBefore = null;
 async function onGuide(m) {
-  if (m.type === 'ob_hello') { onboarding = true; await refreshAuth(); await voiceKeysLoaded; obState(); }
+  if (m.type === 'ob_hello') { onboarding = true; await refreshAuth(); obState(); }
   else if (m.type === 'ob_closed') { onboarding = false; endIntro(); stopShowcase(); if (tourPending) setTimeout(playTour, 800); }
   else if (m.type === 'ob_showcase') playShowcase();
   else if (m.type === 'ob_showcase_warm') warmShowcase();
@@ -2945,18 +2606,7 @@ async function onGuide(m) {
   else if (m.type === 'chat_forget' && typeof m.id === 'string') { await forgetFact(m.id); ob({ kind: 'chat_facts', facts: introFacts() }); menu(); }
   else if (m.type === 'ob_voicemode') { switchVoiceMode(m.mode); obState(); } // Classic or Live, picked on step 2
   else if (m.type === 'ob_step') { config.onboardStep = Math.max(0, Math.min(9, m.step | 0)); saveConfig(); } // 0 to 9: the guide's ten steps
-  // Voice needs a working key first: without one, the guide asks for it (ob_fishkey or ob_geminikey) instead.
-  else if (m.type === 'ob_replies' && (m.mode === 'text' || (m.mode === 'voice' && speech.on))) { await voiceKeysLoaded; await setReplies(m.mode); }
-  // A service picked in the guide that already has its key: it speaks from now on (voice goes on if it was text).
-  else if (m.type === 'ob_tts') { await setTts(m.provider); if (speech.on && tts().id === m.provider) await setReplies('voice'); }
-  else if (m.type === 'ob_geminivoice') setGeminiVoice(m.voice);
-  else if (m.type === 'ob_livevoice') { if (setLiveVoice(config, m.voice, GEMINI_VOICES)) saveConfig(); obState(); } // the next Live call speaks in it
-  else if (m.type === 'ob_studiovoice' && typeof m.voice === 'string') setStudioVoice(m.voice);
-  else if (m.type === 'ob_studiocheck') { await speech.checkLocal(); obState(); }
-  else if ((m.type === 'ob_fishkey' || m.type === 'ob_geminikey') && typeof m.key === 'string') {
-    const note = (text, bad, p) => ob({ kind: 'fish', ok: !bad, error: bad ? text : null, ...(bad && p ? linked(p) : {}) });
-    await voiceKeyLogin({ provider: m.type === 'ob_geminikey' ? 'gemini' : 'fish', given: m.key.slice(0, 1000), thenVoice: true, note }).catch((e) => { const p = problem('key', e, { store: KEY_STORE }); note(p.text, true, p); });
-  }
+  else if (m.type === 'ob_livevoice') { if (setLiveVoice(config, m.voice, LIVE_VOICES)) saveConfig(); obState(); } // the next Live call speaks in it
   else if (m.type === 'ob_login' && OAUTH[m.provider]) oauthLogin(m.provider, typeof m.id === 'string' ? m.id.slice(0, 40) : undefined);
   else if (m.type === 'ob_login_cancel') cancelLogin(typeof m.id === 'string' ? m.id : undefined);
   else if (m.type === 'ob_apikey') apiKeyLogin(m.provider, String(m.key ?? '')).catch((e) => { const p = problem('key', e, { store: KEY_STORE }); ob({ kind: 'login', provider: m.provider, phase: 'error', error: p.text, ...linked(p) }); });
@@ -2999,8 +2649,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       .catch((e) => { const p = problem('key', e, { store: KEY_STORE }); panelNote(p.text, true, p); });
   } else if (m.type === 'panel_local_add' && typeof m.label === 'string' && typeof m.baseUrl === 'string') {
     addServer({ label: m.label.slice(0, 200), baseUrl: m.baseUrl.slice(0, 500), key: typeof m.key === 'string' ? m.key.trim().slice(0, 1000) : '', images: m.images === true }).catch((e) => console.error('add server', e));
-  } else if ((m.type === 'panel_fishkey' || m.type === 'panel_geminikey') && typeof m.key === 'string') voiceKeyLogin({ provider: m.type === 'panel_geminikey' ? 'gemini' : 'fish', given: m.key.slice(0, 1000), note: panelNote }).catch((e) => console.error('voice key', e));
-  else if (m.type === 'answer') { pending.get(m.id)?.(m.text ?? null); pending.delete(m.id); }
+  } else if (m.type === 'answer') { pending.get(m.id)?.(m.text ?? null); pending.delete(m.id); }
   else if (m.type === 'ui_ready') {
     retired.then((notes) => { if (notes.length) { retired = Promise.resolve([]); say(`${notes.join(' ')} Do it on the Model page in ${PANEL}.`, 'concerned'); } });
     ui({ kind: 'sound', on: config.sound });
@@ -3015,15 +2664,15 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   else if (m.type === 'highlight') { if (voiceModeOf(config) !== 'live') onHighlight(m.area); else if (typeof m.area?.file === 'string') fs.unlink(m.area.file).catch(() => {}); }
   // Live mode: a tap of the talk chord opens or hangs up the call, the call's mic frames, and the Mac going to sleep.
   // "Hey Jarvis" in Live: opens a call like a tap when none is open; during one it's ignored (never a hang-up).
-  else if (m.type === 'live_wake') { if (voiceModeOf(config) === 'live' && liveCall.wakeOk()) { interruptQuietly('live'); speech.stop(); liveCall.toggle().catch((e) => console.error('live', e)); } }
-  else if (m.type === 'live_toggle') { if (voiceModeOf(config) === 'live') { if (!liveCall.open) { interruptQuietly('live'); speech.stop(); } liveCall.toggle().catch((e) => console.error('live', e)); } }
+  else if (m.type === 'live_wake') { if (voiceModeOf(config) === 'live' && liveCall.wakeOk()) { interruptQuietly('live'); liveCall.toggle().catch((e) => console.error('live', e)); } }
+  else if (m.type === 'live_toggle') { if (voiceModeOf(config) === 'live') { if (!liveCall.open) interruptQuietly('live'); liveCall.toggle().catch((e) => console.error('live', e)); } }
   // The overlay's Esc in a call. No call to hang up (the sidecar respawned mid-call): still say closed, so Esc is let go.
   // Holding the highlight keys in Live: the call opens straight away, so she listens while the circle is drawn.
-  else if (m.type === 'live_open') { if (voiceModeOf(config) === 'live') openForHighlight(liveCall, { quiet: () => { interruptQuietly('live'); speech.stop(); } }).catch((e) => console.error('live', e)); }
+  else if (m.type === 'live_open') { if (voiceModeOf(config) === 'live') openForHighlight(liveCall, { quiet: () => interruptQuietly('live') }).catch((e) => console.error('live', e)); }
   // That hold was a shortcut after all (⌃⌘Q, a ⌃⌘-click): the call it opened is hung up.
   else if (m.type === 'live_cancel') cancelHighlightOpen(liveCall);
   // A circle drawn with the highlight keys in a call: the circled area goes in as a look (the call stays as it is, or opens).
-  else if (m.type === 'live_look') { if (voiceModeOf(config) === 'live') lookAtArea(liveCall, m.area, { prepare: fitImage, read: (f) => fs.readFile(f), remove: (f) => { fs.unlink(f).catch(() => {}); }, quiet: () => { interruptQuietly('live'); speech.stop(); } }).catch((e) => say(problem('screen', e).text, 'concerned')); else if (typeof m.area?.file === 'string') fs.unlink(m.area.file).catch(() => {}); }
+  else if (m.type === 'live_look') { if (voiceModeOf(config) === 'live') lookAtArea(liveCall, m.area, { prepare: fitImage, read: (f) => fs.readFile(f), remove: (f) => { fs.unlink(f).catch(() => {}); }, quiet: () => interruptQuietly('live') }).catch((e) => say(problem('screen', e).text, 'concerned')); else if (typeof m.area?.file === 'string') fs.unlink(m.area.file).catch(() => {}); }
   else if (m.type === 'live_hangup') { if (!liveCall.hangUp(m.via === 'esc' ? 'esc' : 'tap')) ui({ kind: 'live', state: 'closed' }); }
   else if (m.type === 'live_pcm' && typeof m.data === 'string') liveCall.pcm(m.data);
   else if (m.type === 'system_sleep') liveCall.hangUp('sleep');

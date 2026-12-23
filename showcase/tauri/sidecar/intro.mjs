@@ -1,5 +1,5 @@
-import { CUE } from './speech.mjs';
 import { EMOTES } from './reply.mjs';
+const CUE = /\[[a-z][a-z ,-]{0,40}\]/gi;
 
 // The get-to-know-you chat after setup: a fixed opener, two questions
 // that grow out of the answers, then a fixed last one. Each answer goes to the model with a hidden note saying

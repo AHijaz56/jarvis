@@ -25,8 +25,8 @@ assert.equal(redact('C:\\Users\\Jane\\.gg and C:/Users/Jane/x and {"p":"C:\\\\Us
 assert.equal(redact('c:\\users\\jane\\Downloads', win), '~\\Downloads', 'Windows paths in any case');
 
 // Settings: secrets and names go, the rest (what's on, which model, the talk keys) stays.
-const cfg = scrubConfig({ provider: 'anthropic', userName: 'Jane', fishKey: 'abc', keys: { talk: ['control', 'option'], summon: 'Control+Alt+KeyS' }, sound: true, fishKeySaved: true, email: '' });
-assert.deepEqual(cfg, { provider: 'anthropic', userName: '<redacted>', fishKey: '<redacted>', keys: { talk: ['control', 'option'], summon: 'Control+Alt+KeyS' }, sound: true, fishKeySaved: true, email: '' });
+const cfg = scrubConfig({ provider: 'anthropic', userName: 'Jane', apiKey: 'abc', keys: { talk: ['control', 'option'], summon: 'Control+Alt+KeyS' }, sound: true, apiKeySaved: true, email: '' });
+assert.deepEqual(cfg, { provider: 'anthropic', userName: '<redacted>', apiKey: '<redacted>', keys: { talk: ['control', 'option'], summon: 'Control+Alt+KeyS' }, sound: true, apiKeySaved: true, email: '' });
 
 // Long logs keep their newest lines, from a whole line.
 const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'jarvis-diag-'));

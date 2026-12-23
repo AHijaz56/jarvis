@@ -17,7 +17,8 @@ const body = side.slice(start + 'const DEFAULTS = {'.length, side.indexOf('\n};'
   .replace(/\{[^{}]*\}/g, '{}')
   .replace(/'[^'\n]*'/g, "''");
 const DEFAULT_KEYS = new Set([...body.matchAll(/(\w+)\s*:/g)].map((m) => m[1]));
-for (const k of ['provider', 'voiceMode', 'liveModel', 'liveVoice', 'allowActions', 'secondBrain', 'tts']) assert.ok(DEFAULT_KEYS.has(k), `the DEFAULTS reader finds ${k}`);
+for (const k of ['provider', 'voiceMode', 'liveModel', 'liveVoice', 'allowActions', 'secondBrain']) assert.ok(DEFAULT_KEYS.has(k), `the DEFAULTS reader finds ${k}`);
+for (const k of ['replies', 'tts', 'studioSpeak', 'studioVoices', 'fishModel', 'geminiModel', 'geminiVoices']) assert.ok(!DEFAULT_KEYS.has(k), `removed voice setting ${k} is not in DEFAULTS`);
 assert.ok(!DEFAULT_KEYS.has('code'), 'nested keys are not top-level ones');
 
 const example = (name) => JSON.parse(src(`../../../../docs/${name}`));

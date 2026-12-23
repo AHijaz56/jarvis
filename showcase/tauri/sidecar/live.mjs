@@ -130,7 +130,7 @@ export function createLive({ emit, key, model = DEFAULT_LIVE_MODEL, voice, syste
     try { old?.close(); } catch {}
     if (!resuming) setState('connecting');
     const k = val(key);
-    if (!k) return fail('key', 'No Gemini key: add one on the keys card');
+    if (!k) return fail('key', 'No Gemini key: add one on the Model page');
     try {
       const s = await (connect ?? geminiConnect(k))({
         model,

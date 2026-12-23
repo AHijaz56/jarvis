@@ -1508,7 +1508,7 @@ func runGuide(_ rest: [String]) -> Never {
 }
 
 // ---------- secrets ----------
-// The user's own API keys (Fish Audio) live in their login keychain: encrypted at rest, locked with their Mac
+// The user's own secrets (sync passphrase, connection keys) live in their login keychain: encrypted at rest, locked with their Mac
 // login, and readable without a prompt only by this signed helper. A secret comes in on stdin and goes out on
 // stdout, never in arguments (other processes can read those).
 let secretService = "com.erictech.jarvis"

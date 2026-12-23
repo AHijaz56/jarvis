@@ -54,7 +54,7 @@ cd jarvis/showcase/tauri
 
 1. Hold ⌃ + ⌥ and talk
 2. Jarvis reads your notes
-3. It answers out loud
+3. It answers in text (or talks back in a Live call)
 4. It points, draws or clicks
 ```
 

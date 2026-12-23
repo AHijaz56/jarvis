@@ -59,8 +59,7 @@ function openGuide({ pick = null, brainAuto = true } = {}) {
 // What the sidecar's obState() sends (the fields the guide reads).
 const state = (over = {}) => ({
   kind: 'state', platform: 'darwin', step: 0, sound: true, look: 'jarvis', size: 'default', voice: true, actions: false, login: true,
-  filesAsked: true, replies: 'text', voiceMode: 'classic', tts: 'fish', geminiKey: false, geminiVoice: 'Kore', liveVoice: 'Kore',
-  geminiVoices: [{ id: 'Kore', style: 'Firm' }], keys: { talk: ['control', 'option'], write: ['option', 'command'], summon: 'Control+Alt+KeyS', snap: 'Control+Alt+KeyA' },
+  filesAsked: true, voiceMode: 'classic', liveVoice: 'Kore', liveVoices: [{ id: 'Kore', style: 'Firm' }], keys: { talk: ['control', 'option'], write: ['option', 'command'], summon: 'Control+Alt+KeyS', snap: 'Control+Alt+KeyA' },
   connected: null, voiceModel: null, brain: { root: null, desktop: '/Users/sam/Desktop/Sam OS' },
   oauth: [{ id: 'anthropic', name: 'Claude', company: 'Anthropic', connected: false }, { id: 'openai', name: 'ChatGPT', company: 'OpenAI', connected: false }],
   apikey: [['anthropic', 'Anthropic'], ['openai', 'OpenAI'], ['gemini', 'Gemini'], ['deepseek', 'DeepSeek']].map(([id, name]) => ({ id, name, connected: false, link: `https://example.com/${id}` })),
@@ -136,7 +135,7 @@ const FAKE_KEY = 'sk-cp12-GUIDE-0123456789abcdef';
   assert.equal(g.$('key-input').value, '', 'CP-12: and is cleared from the field');
   assert.equal(g.$('key-save').disabled, true, 'CP-12: Save waits while the key is checked');
   g.reply({ kind: 'login', provider: 'gemini', phase: 'done' });
-  g.reply(state({ step: 3, voiceMode: 'live', geminiKey: true, apikey: state().apikey.map((p) => ({ ...p, connected: p.id === 'gemini' })) }));
+  g.reply(state({ step: 3, voiceMode: 'live', apikey: state().apikey.map((p) => ({ ...p, connected: p.id === 'gemini' })) }));
   await tick();
   assert.equal(g.$('login-error').hidden, true, 'CP-12: no error');
   assert.match(g.$('key-label').textContent, /Gemini is connected/, 'CP-12: shows as connected');
