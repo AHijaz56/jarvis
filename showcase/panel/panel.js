@@ -872,12 +872,13 @@
           el('small', { className: bad ? 'late' : '', textContent: (CONN_STATE[x.state] ?? CONN_STATE.idle)(x), title: x.where })),
         el('span', { className: 'row-btns' },
           x.state === 'needs-login' ? link('Sign in', () => act(`mcp:login:${x.name}`, true), { k: `mcp:login:${x.name}`, aria: `Sign in to ${x.name}` }) : null,
+          link(x.autoApprove ? 'Auto-approved' : 'Auto-approve', () => act(`mcp:auto:${x.name}`), { k: `mcp:auto:${x.name}`, aria: x.autoApprove ? `Stop auto-approving ${x.name}` : `Auto-approve ${x.name} while Skip Allow prompts is on` }),
           armed('Remove', 'Confirm', `mcp:remove:${x.name}`, `mcp:remove:${x.name}`, `Remove the ${x.name} connection and its keys`),
           el('button', { className: 'px switch', type: 'button', role: 'switch', 'aria-checked': String(!!x.enabled), 'aria-labelledby': `lbl-mcp-${x.name}`, 'data-k': `mcp:sw:${x.name}`,
             on: { click: () => act(`mcp:${x.enabled ? 'off' : 'on'}:${x.name}`) } }))));
     }, { label: 'Connections', empty: 'No apps connected yet.' });
     return {
-      body: [group(null, 'Apps like Linear and Notion I can use for you.', null), el('div', { className: 'group paged' }, box)],
+      body: [group(null, 'Apps like Linear and Notion I can use for you. Auto-approve skips their Allow prompts only while Skip Allow prompts is on.', null), el('div', { className: 'group paged' }, box)],
       foot: foot(btn('Connect an app', () => act('askconnect', true), { k: 'askconnect' }), nav),
     };
   }
@@ -1277,10 +1278,10 @@
         { id: 'j4d5e6f', title: 'Tidy Downloads', paused: true, next: 'Paused', repeat: 'Fri', last: "Didn't run: Allow File Edits & Commands is off", bad: true }],
       skills: [{ slug: 'export-figma-frames', name: 'Export Figma frames', description: 'When they want frames out of Figma as PNGs at 2x.' },
         { slug: 'weekly-invoice', name: 'Weekly invoice', description: 'When making the Friday invoice in Numbers from the hours sheet.' }], learnSkills: true,
-      connections: [{ name: 'linear', remote: true, where: 'https://mcp.linear.app/mcp', enabled: true, state: 'connected', toolCount: 23, error: null },
-        { name: 'notion', remote: true, where: 'https://mcp.notion.com/mcp', enabled: true, state: 'needs-login', toolCount: 0, error: 'Requires login.' },
-        { name: 'everything', remote: false, where: 'npx -y @modelcontextprotocol/server-everything', enabled: true, state: 'error', toolCount: 0, error: 'spawn npx ENOENT' },
-        { name: 'files', remote: false, where: 'npx -y @modelcontextprotocol/server-filesystem ~/Desktop', enabled: false, state: 'off', toolCount: 0, error: null }],
+      connections: [{ name: 'linear', remote: true, where: 'https://mcp.linear.app/mcp', enabled: true, autoApprove: false, state: 'connected', toolCount: 23, error: null },
+        { name: 'notion', remote: true, where: 'https://mcp.notion.com/mcp', enabled: true, autoApprove: false, state: 'needs-login', toolCount: 0, error: 'Requires login.' },
+        { name: 'everything', remote: false, where: 'npx -y @modelcontextprotocol/server-everything', enabled: true, autoApprove: false, state: 'error', toolCount: 0, error: 'spawn npx ENOENT' },
+        { name: 'files', remote: false, where: 'npx -y @modelcontextprotocol/server-filesystem ~/Desktop', enabled: false, autoApprove: false, state: 'off', toolCount: 0, error: null }],
       name: 'JARVIS', look: 'jarvis', looks: [['jarvis', 'JARVIS'], ['glayos', 'GlayOS'], ['ultren', 'Ultren'], ['sarah', 'Sarah'], ['adrian', 'Adrian'], ['rita', 'Rita X']],
       size: 'default', sizes: [['default', 'Default'], ['small', 'Small'], ['cursor', 'Cursor']],
       // Hybrid models: a job on a model picked here (the sidecar sends these; active is the one a heavy job is on right now).
@@ -1351,6 +1352,7 @@
       if (s.voice && ['autolisten', 'listenevery'].includes(id)) { const k = id === 'autolisten' ? 'autoListen' : 'listenEvery'; s.voice[k] = !s.voice[k]; setTimeout(() => window.__panel({ kind: 'state', state: s }), 120); }
       if (s.voice && id.startsWith('speechlang:')) { s.voice.lang = id.slice(11); s.voice.langOnline = ['ar-SA', 'he-IL'].includes(s.voice.lang) ? true : null; setTimeout(() => window.__panel({ kind: 'state', state: s }), 120); }
       if (s.voice && id.startsWith('listensecs:')) { s.voice.listenSecs = Number(id.slice(11)); setTimeout(() => window.__panel({ kind: 'state', state: s }), 120); }
+      if (id.startsWith('mcp:auto:')) { const c = s.connections?.find((x) => x.name === id.slice(9)); if (c) { c.autoApprove = !c.autoApprove; setTimeout(() => window.__panel({ kind: 'state', state: s }), 120); } }
       // Removing a row (a skill, connection, job, fact or commitment) comes back as new state, as from the sidecar.
       const gone = [[/^skill:forget:(.+)$/, 'skills', (x, v) => x.slug === v], [/^mcp:remove:(.+)$/, 'connections', (x, v) => x.name === v], [/^job:remove:(.+)$/, 'jobs', (x, v) => x.id === v],
         [/^forget:(.+)$/, 'facts', (x, v) => x.id === v], [/^(?:done|drop):(.+)$/, 'commitments', (x, v) => x.id === v]].find(([re]) => re.test(id));

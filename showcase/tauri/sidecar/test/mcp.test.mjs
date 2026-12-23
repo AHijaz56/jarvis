@@ -22,7 +22,8 @@ const fake = {
       calls.push(['connect', c.name, c.env ?? null, c.headers ?? null]);
       if (c.name.startsWith('linear') && !signedIn) return { name: c.name, ok: false, toolCount: 0, tools: [], error: 'Requires login.', requiresAuth: true };
       if (c.name === 'broken') return { name: c.name, ok: false, toolCount: 0, tools: [], error: 'spawn ENOENT' };
-      const tools = c.name === 'notes' ? [tool('notes', 'search_notes', { readOnlyHint: true }), tool('notes', 'delete_note', { destructiveHint: true })] : [tool(c.name, 'ping')];
+      const tools = c.name === 'notes' ? [tool('notes', 'search_notes', { readOnlyHint: true }), tool('notes', 'delete_note', { destructiveHint: true })]
+        : c.name === 'other' ? [tool('other', 'delete_thing', { destructiveHint: true })] : [tool(c.name, 'ping')];
       return { name: c.name, ok: true, toolCount: tools.length, tools };
     });
   },
@@ -45,7 +46,7 @@ const saved = JSON.parse(fs.readFileSync(path.join(DIR, 'mcp.json'), 'utf8'));
 assert.deepEqual(saved.mcpServers.notes, { command: 'npx', args: ['-y', '@acme/notes-mcp'], enabled: true, env: { NOTES_TOKEN: SECRET_MARK } });
 assert.ok(!fs.readFileSync(path.join(DIR, 'mcp.json'), 'utf8').includes('tok-123456'), 'no secret in the file');
 assert.deepEqual(calls.find((c) => c[0] === 'connect' && c[1] === 'notes')[2], { NOTES_TOKEN: 'tok-123456' }, 'the client gets the real key');
-assert.deepEqual(mcp.status()[0], { name: 'notes', remote: false, where: 'npx -y @acme/notes-mcp', enabled: true, state: 'connected', toolCount: 2, error: null });
+assert.deepEqual(mcp.status()[0], { name: 'notes', remote: false, where: 'npx -y @acme/notes-mcp', enabled: true, autoApprove: false, state: 'connected', toolCount: 2, error: null });
 assert.equal(mcp.liveText(), '- notes: connected, 2 tools');
 
 // Tools: names without the mcp__server__ prefix, with schema and hints; a query narrows them; calls reach the server.
@@ -177,6 +178,33 @@ console.log('mcp ok');
   assert.equal(asked.length, 1, 'destructive: asked even with Allow prompts skipped');
   await assert.rejects(T.use_connection.execute({ server: 'notes', tool: 'search_notes', args: '[1]' }), /JSON object/);
   await assert.rejects(T.use_connection.execute({ server: 'notes', tool: 'search_notes', args: 'nope' }), /JSON object/);
+
+  // Per-connection auto-approve: only that server's always-ask calls skip the prompt, and only while prompts are skipped.
+  assert.equal(m.autoApproved('notes'), false);
+  assert.equal(await m.setAutoApprove('ghost', true), false);
+  assert.equal(await m.setAutoApprove('notes', true), true);
+  assert.equal(m.autoApproved('notes'), true);
+  await flushWrites();
+  assert.equal(m.status().find((x) => x.name === 'notes').autoApprove, true, 'status reports autoApprove');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(DIR, 'mcp.json'), 'utf8')).mcpServers.notes.autoApprove, true, 'saved in mcp.json');
+  asked.length = 0;
+  assert.equal(await T.use_connection.execute({ server: 'notes', tool: 'delete_note', args: '{"id":"2"}' }), 'ran delete_note {"id":"2"}');
+  assert.equal(asked.length, 0, 'auto-approved: destructive call runs with prompts skipped');
+  skip = false; answers = [null];
+  await assert.rejects(T.use_connection.execute({ server: 'notes', tool: 'delete_note', args: '{}' }), /Ken said no/);
+  assert.equal(asked.length, 1, 'skipAllow off: still asks');
+  skip = true;
+  await m.add({ name: 'other', command: 'npx', args: ['x'] });
+  asked.length = 0; answers = [null];
+  await assert.rejects(T.use_connection.execute({ server: 'other', tool: 'delete_thing', args: '{}' }), /Ken said no/);
+  assert.equal(asked.length, 1, 'auto-approve is scoped to one connection');
+  await m.setAutoApprove('notes', false);
+  await flushWrites();
+  assert.equal(m.status().find((x) => x.name === 'notes').autoApprove, false, 'status drops autoApprove when turned off');
+  assert.equal('autoApprove' in JSON.parse(fs.readFileSync(path.join(DIR, 'mcp.json'), 'utf8')).mcpServers.notes, false, 'turning it off removes the flag');
+  asked.length = 0; answers = [null];
+  await assert.rejects(T.use_connection.execute({ server: 'notes', tool: 'delete_note', args: '{}' }), /Ken said no/);
+  assert.equal(asked.length, 1, 'turning auto-approve off asks again');
 
   // Removing asks (skippable), then deletes.
   skip = false; answers = ['yes'];

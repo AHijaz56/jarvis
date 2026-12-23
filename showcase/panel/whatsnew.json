@@ -4,7 +4,8 @@
       "version": null,
       "date": "2026-12-23",
       "items": [
-        { "kind": "improved", "title": "Classic replies are text only", "text": "Classic replies are text only; Fish Audio, Gemini TTS and VoiceStudio voices are gone." }
+        { "kind": "improved", "title": "Classic replies are text only", "text": "Classic replies are text only; Fish Audio, Gemini TTS and VoiceStudio voices are gone." },
+        { "kind": "new", "title": "MCP auto-approve", "text": "A trusted connection can skip its Allow prompts while Skip Allow prompts is on." }
       ]
     },
     {

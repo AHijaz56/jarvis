@@ -35,4 +35,13 @@ const show = vm.runInNewContext(`(name) => { ${guard} return name; }`, { PANES: 
 assert.equal(show('about'), 'home');
 assert.equal(show('settings'), 'model');
 assert.equal(show('secondbrain'), 'secondbrain');
+
+// Connections tab: each MCP connection has an Auto-approve control wired to sidekick's mcp:auto action.
+assert.match(js, /mcp:auto:\$\{x\.name\}/, 'the Connections row has the auto-approve button');
+assert.match(js, /x\.autoApprove \? 'Auto-approved' : 'Auto-approve'/, 'the button shows its on/off state');
+assert.match(js, /auto-approve skips their Allow prompts only while Skip Allow prompts is on/i, 'the tab explains the Skip Allow dependency');
+assert.match(js, /id\.startsWith\('mcp:auto:'\)/, 'the preview mock handles the action');
+const side = read('../sidekick.mjs');
+assert.match(side, /\^mcp:\(on\|off\|auto\|login\|remove\):/, 'sidekick accepts the auto action');
+assert.match(side, /what === 'auto' \? mcp\.setAutoApprove\(name, !mcp\.autoApproved\(name\)\)/, 'the auto action toggles the per-connection flag');
 console.log('panel pages tests: passed');

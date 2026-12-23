@@ -3,6 +3,7 @@
 // and tokens in env or headers live in the secret store (secrets.mjs), never in the file. The client is gg's
 // (@kenkaiiii/ggcoder/mcp), which also screens tool descriptions (McpToolGuard) and handles OAuth sign-in.
 // Every call still goes through safety.mjs (checkMcpServer to add, checkMcpCall to use) in tools.mjs.
+// A server entry can set autoApprove: true to skip its Allow prompts while "Skip Allow prompts" is on.
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import os from 'node:os';
@@ -125,6 +126,17 @@ export function createMcp({ file = path.join(DIR, 'mcp.json'), secrets, manager 
     return connect(name, e);
   }
 
+  /** Turn on or off the per-connection auto-approve flag (mcp.json: autoApprove). It only waives this server's Allow
+   *  prompt while "Skip Allow prompts" is on; adding and removing connections still ask. */
+  async function setAutoApprove(name, on) {
+    const j = read(), e = j.mcpServers[name];
+    if (!e) return false;
+    if (on) e.autoApprove = true; else delete e.autoApprove;
+    await write(j);
+    return true;
+  }
+  const autoApproved = (name) => read().mcpServers[name]?.autoApprove === true;
+
   /** OAuth sign-in for a remote server: the browser opens at onUrl; then it's connected again. */
   async function login(name, onUrl) {
     const e = read().mcpServers[name];
@@ -141,7 +153,7 @@ export function createMcp({ file = path.join(DIR, 'mcp.json'), secrets, manager 
     return Object.entries(read().mcpServers).map(([name, e]) => {
       const l = live.get(name), on = e.enabled !== false;
       const state = !on ? 'off' : !l ? (started ? 'connecting' : 'idle') : l.ok ? 'connected' : l.needsKey ? 'needs-key' : l.requiresAuth ? 'needs-login' : 'error';
-      return { name, remote: !!e.url, where: whereOf(e), enabled: on, state, toolCount: l?.ok ? l.tools.length : 0, error: l && !l.ok ? l.error : null };
+      return { name, remote: !!e.url, where: whereOf(e), enabled: on, autoApprove: e.autoApprove === true, state, toolCount: l?.ok ? l.tools.length : 0, error: l && !l.ok ? l.error : null };
     });
   }
   /** One line per enabled server for the live state ('' when there are none). */
@@ -180,7 +192,7 @@ export function createMcp({ file = path.join(DIR, 'mcp.json'), secrets, manager 
     return out;
   }
 
-  return { ready, probe, add, remove, setEnabled, login, status, liveText, tools, tool, importable, has: (name) => !!read().mcpServers[name], dispose: async () => { await mgr?.dispose?.().catch(() => {}); } };
+  return { ready, probe, add, remove, setEnabled, setAutoApprove, autoApproved, login, status, liveText, tools, tool, importable, has: (name) => !!read().mcpServers[name], dispose: async () => { await mgr?.dispose?.().catch(() => {}); } };
 }
 
 // gg's client, loaded only when a connection is first needed.
@@ -195,8 +207,9 @@ async function defaultManager() {
 // straight to the secret store and never into the conversation.
 const clipText = (s, n) => (s.length > n ? `${s.slice(0, n)}…` : s);
 export function createMcpTools({ mcp, ask, isYes, allowActions = () => true, skipAllow = () => false, openUrl = () => {}, userName = 'the user', keyStore = 'secret store', checkCall }) {
-  const confirm = async (question, ctx, always = false) => {
-    if (!always && skipAllow()) return true;
+  // autoApproved relaxes "always asks" only for that connection, and only while "Skip Allow prompts" is on.
+  const confirm = async (question, ctx, always = false, autoApproved = false) => {
+    if (skipAllow() && (!always || autoApproved)) return true;
     return isYes(await ask({ placeholder: question, choices: ['Allow', "Don't allow"] }, ctx?.signal));
   };
   const askKey = async (label, server, ctx) => {
@@ -280,7 +293,7 @@ export function createMcpTools({ mcp, ask, isYes, allowActions = () => true, ski
         const t = await mcp.tool(server, tool);
         const v = checkCall({ name: tool, annotations: t.annotations });
         if (v.level === BLOCK) throw new Error(`Blocked for safety: ${v.reason}`);
-        if (v.level !== 'safe' && !(await confirm(`${server}: ${tool} ${clipText(JSON.stringify(parsed), 160)}`, ctx, v.always))) throw new Error(`${userName} said no, so ${tool} wasn't run.`);
+        if (v.level !== 'safe' && !(await confirm(`${server}: ${tool} ${clipText(JSON.stringify(parsed), 160)}`, ctx, v.always, mcp.autoApproved?.(server) === true))) throw new Error(`${userName} said no, so ${tool} wasn't run.`);
         return t.execute(parsed, ctx);
       },
     },
