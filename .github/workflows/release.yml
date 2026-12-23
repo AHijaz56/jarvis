@@ -221,11 +221,21 @@ jobs:
             if (Get-ChildItem $logs -Filter *.log -ErrorAction SilentlyContinue | Select-String -Pattern ' start ' -Quiet) { $started = $true; break }
           }
           $alive = -not $run.HasExited
-          if ($alive) { taskkill /PID $run.Id /T /F | Out-Null }
+          if ($alive) {
+            # Kill the whole tree (app, WebView2, sidecar) without letting a cleanup exit code fail the step:
+            # GitHub's pwsh wrapper exits with the last native $LASTEXITCODE.
+            try {
+              $tk = Start-Process -FilePath "$env:SystemRoot\System32\taskkill.exe" -ArgumentList @('/PID', "$($run.Id)", '/T', '/F') -Wait -PassThru -WindowStyle Hidden
+              if ($tk.ExitCode) { Write-Warning "Cleanup taskkill exited with $($tk.ExitCode) (process already exiting or protected)" }
+            } catch { Write-Warning "Cleanup taskkill failed: $_" }
+            Stop-Process -Id $run.Id -Force -ErrorAction SilentlyContinue
+            $global:LASTEXITCODE = 0
+          }
           if (-not ($started -and $alive)) {
-            Get-Content (Join-Path $env:USERPROFILE 'Jarvis/Data/logs/sidekick.log') -ErrorAction SilentlyContinue | Select-Object -Last 40
+            Get-Content (Join-Path $logs 'sidekick.log') -ErrorAction SilentlyContinue | Select-Object -Last 40
             throw "The installed Jarvis didn't start its sidecar (started: $started, still running: $alive)"
           }
+          $global:LASTEXITCODE = 0
           "The installed Jarvis started its sidecar (pid $($run.Id))"
 
       # Tauri notarizes the app inside; the DMG around it is a download of its own that macOS checks too.

@@ -1,7 +1,7 @@
 {
   "updates": [
     {
-      "version": "0.2.13",
+      "version": null,
       "date": "2026-12-23",
       "items": [
         { "kind": "improved", "title": "Classic replies are text only", "text": "Classic replies are text only; Fish Audio, Gemini TTS and VoiceStudio voices are gone." }
